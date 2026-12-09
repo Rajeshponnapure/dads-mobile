@@ -132,19 +132,7 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     return { devices };
   });
 
-  app.post('/v1/devices/:deviceId/revoke', { preHandler: authenticate as never }, async (req, reply) => {
-    const uid = req.authUser!.uid;
-    const { deviceId } = req.params as { deviceId: string };
-    const device = await store.getDevice(uid, deviceId);
-    if (!device) {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Device not found' });
-    }
-    const now = new Date().toISOString();
-    if (!device.revokedAt) {
-      await store.saveDevice({ ...device, revokedAt: now, pushToken: null });
-    }
-
-    // SEC-IA-06: Emit device:revoked, close sockets, and terminate active calls & sessions for this device
+  async function terminateDeviceAccess(uid: string, deviceId: string, now: string): Promise<void> {
     signaling.disconnectDevice(uid, deviceId);
 
     const activeCalls = await store.listActiveCallsForUser(uid);
@@ -176,6 +164,21 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
         signaling.emitToUser(s.targetUserId, 'session:stop', { sessionId: s.sessionId, reason: 'DEVICE_REVOKED' });
       }
     }
+  }
+
+  app.post('/v1/devices/:deviceId/revoke', { preHandler: authenticate as never }, async (req, reply) => {
+    const uid = req.authUser!.uid;
+    const { deviceId } = req.params as { deviceId: string };
+    const device = await store.getDevice(uid, deviceId);
+    if (!device) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Device not found' });
+    }
+    const now = new Date().toISOString();
+    if (!device.revokedAt) {
+      await store.saveDevice({ ...device, revokedAt: now, pushToken: null });
+    }
+
+    await terminateDeviceAccess(uid, deviceId, now);
 
     await audit.record({
       actorId: uid,
@@ -184,6 +187,26 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     });
 
     return { revoked: true, deviceId };
+  });
+
+  app.delete('/v1/devices/:deviceId', { preHandler: authenticate as never }, async (req, reply) => {
+    const uid = req.authUser!.uid;
+    const { deviceId } = req.params as { deviceId: string };
+    const device = await store.getDevice(uid, deviceId);
+    if (!device) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Device not found' });
+    }
+    const now = new Date().toISOString();
+    await terminateDeviceAccess(uid, deviceId, now);
+    await store.deleteDevice(uid, deviceId);
+
+    await audit.record({
+      actorId: uid,
+      deviceId,
+      eventType: 'DEVICE_DELETED',
+    });
+
+    return { deleted: true, deviceId };
   });
 
   // AUTH-04 / DATA-03: Account deletion with immediate session & token revocation

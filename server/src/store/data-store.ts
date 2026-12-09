@@ -46,6 +46,7 @@ export interface DataStore {
   getDevice(userId: string, deviceId: string): Promise<DeviceRecord | null>;
   listUserDevices(userId: string): Promise<DeviceRecord[]>;
   saveDevice(device: DeviceRecord): Promise<void>;
+  deleteDevice(userId: string, deviceId: string): Promise<void>;
 
   // Pairing & Relationships
   savePairingInvitation(inv: StoredPairingInvitation): Promise<void>;
@@ -146,6 +147,10 @@ export class InMemoryDataStore implements DataStore {
 
   async saveDevice(device: DeviceRecord): Promise<void> {
     this.devices.set(this.deviceKey(device.userId, device.deviceId), structuredClone(device));
+  }
+
+  async deleteDevice(userId: string, deviceId: string): Promise<void> {
+    this.devices.delete(this.deviceKey(userId, deviceId));
   }
 
   async savePairingInvitation(inv: StoredPairingInvitation): Promise<void> {
@@ -408,6 +413,10 @@ export class FirestoreDataStore implements DataStore {
       .collection('devices')
       .doc(device.deviceId)
       .set(device, { merge: true });
+  }
+
+  async deleteDevice(userId: string, deviceId: string): Promise<void> {
+    await this.db.collection('users').doc(userId).collection('devices').doc(deviceId).delete();
   }
 
   async savePairingInvitation(inv: StoredPairingInvitation): Promise<void> {

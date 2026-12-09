@@ -438,11 +438,11 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
   assert.equal(sessHistoryRes.json().peerNames.user_bob, 'Dad Phone');
   assert.equal(sessHistoryRes.json().sessions.length, 1);
 
-  // Revoking Bob's device immediately terminates active call, active session, clears pushToken, and blocks API (BUG-009)
+  // Revoking Bob's device even with Content-Type: application/json and empty body immediately terminates active call/session (BUG-009)
   const revokeRes = await app.inject({
     method: 'POST',
     url: '/v1/devices/dev_bob_2/revoke',
-    headers: { authorization: 'Bearer tok_bob' },
+    headers: { authorization: 'Bearer tok_bob', 'content-type': 'application/json' },
   });
   assert.equal(revokeRes.statusCode, 200);
   assert.equal((await store.getDevice('user_bob', 'dev_bob_2'))?.pushToken, null);
@@ -457,6 +457,16 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
   });
   assert.equal(blockedAfterRevoke.statusCode, 403);
   assert.equal(blockedAfterRevoke.json().error, 'DEVICE_REVOKED');
+
+  // Deleting a device permanently removes it from the user's Registered Devices list
+  const deleteRes = await app.inject({
+    method: 'DELETE',
+    url: '/v1/devices/dev_bob_2',
+    headers: { authorization: 'Bearer tok_bob', 'content-type': 'application/json' },
+  });
+  assert.equal(deleteRes.statusCode, 200);
+  assert.equal(deleteRes.json().deleted, true);
+  assert.equal(await store.getDevice('user_bob', 'dev_bob_2'), null);
 
   await app.close();
 });

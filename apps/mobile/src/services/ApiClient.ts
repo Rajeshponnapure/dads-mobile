@@ -36,13 +36,16 @@ export class ApiClient {
       throw new ApiError(401, 'NO_TOKEN', 'Authentication required');
     }
     const deviceId = await this.getDeviceId();
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'x-device-id': deviceId,
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
     const res = await fetch(`${this.baseUrl}${path}`, {
       method,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        'x-device-id': deviceId,
-      },
+      headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 
@@ -88,6 +91,10 @@ export class ApiClient {
 
   revokeDevice(deviceId: string) {
     return this.request<{ revoked: boolean }>('POST', `/v1/devices/${encodeURIComponent(deviceId)}/revoke`);
+  }
+
+  deleteDevice(deviceId: string) {
+    return this.request<{ deleted: boolean }>('DELETE', `/v1/devices/${encodeURIComponent(deviceId)}`);
   }
 
   createOneTimeCode(issuerDeviceId: string) {

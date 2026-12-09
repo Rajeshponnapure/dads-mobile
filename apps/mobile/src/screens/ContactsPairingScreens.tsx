@@ -445,7 +445,8 @@ export function TrustedContactsAndDevicesScreen({
   const currentDeviceId = useAppStore((s) => s.deviceId);
   const [reportTarget, setReportTarget] = useState<string | null>(null);
   const [reportDesc, setReportDesc] = useState('');
-  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
+  const [clearingRevoked, setClearingRevoked] = useState(false);
 
   const confirmAndRevokeDevice = (targetId: string, label: string, isCurrentPhone: boolean) => {
     Alert.alert(
@@ -459,7 +460,7 @@ export function TrustedContactsAndDevicesScreen({
           text: 'Revoke Device',
           style: 'destructive',
           onPress: async () => {
-            setRevokingId(targetId);
+            setBusyDeviceId(targetId);
             try {
               await api.revokeDevice(targetId);
               if (onDeviceRevoked) {
@@ -470,7 +471,67 @@ export function TrustedContactsAndDevicesScreen({
             } catch (e) {
               Alert.alert('Revoke Failed', e instanceof Error ? e.message : 'Could not revoke device.');
             } finally {
-              setRevokingId(null);
+              setBusyDeviceId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const confirmAndDeleteDevice = (targetId: string, label: string, isCurrentPhone: boolean) => {
+    Alert.alert(
+      isCurrentPhone ? 'Delete This Phone?' : 'Delete Device?',
+      isCurrentPhone
+        ? 'Deleting this device removes it from your device list, stops active calls/sessions, and signs out this phone.'
+        : `Permanently remove "${label}" from your Registered Devices list?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            setBusyDeviceId(targetId);
+            try {
+              await api.deleteDevice(targetId);
+              if (isCurrentPhone && onDeviceRevoked) {
+                await onDeviceRevoked(targetId);
+              } else {
+                await onRefresh();
+              }
+            } catch (e) {
+              Alert.alert('Delete Failed', e instanceof Error ? e.message : 'Could not delete device.');
+            } finally {
+              setBusyDeviceId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleDeleteAllRevoked = async () => {
+    const revokedList = devices.filter((d) => d.revokedAt !== null);
+    if (revokedList.length === 0) return;
+    Alert.alert(
+      'Delete All Revoked Devices?',
+      `Permanently remove ${revokedList.length} revoked device record(s) from your account?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete All',
+          style: 'destructive',
+          onPress: async () => {
+            setClearingRevoked(true);
+            try {
+              for (const d of revokedList) {
+                await api.deleteDevice(d.deviceId);
+              }
+              await onRefresh();
+            } catch (e) {
+              Alert.alert('Cleanup Failed', e instanceof Error ? e.message : 'Could not delete some devices.');
+            } finally {
+              setClearingRevoked(false);
             }
           },
         },
@@ -479,10 +540,22 @@ export function TrustedContactsAndDevicesScreen({
   };
 
   if (mode === 'devices') {
+    const revokedCount = devices.filter((d) => d.revokedAt !== null).length;
     return (
       <ScreenContainer>
         <Card>
-          <Text style={[styles.heading, { color: theme.colors.text }]}>Registered Devices</Text>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.heading, { color: theme.colors.text }]}>Registered Devices</Text>
+            {revokedCount > 0 && (
+              <AppButton
+                title={`Clear Revoked (${revokedCount})`}
+                variant="outline"
+                compact
+                loading={clearingRevoked}
+                onPress={handleDeleteAllRevoked}
+              />
+            )}
+          </View>
           {devices.length === 0 ? (
             <Text style={{ color: theme.colors.textSecondary }}>No registered devices found.</Text>
           ) : (
@@ -499,15 +572,24 @@ export function TrustedContactsAndDevicesScreen({
                     </Text>
                     <StatusBadge label={d.revokedAt ? 'Revoked' : 'Active'} tone={d.revokedAt ? 'error' : 'success'} />
                   </View>
-                  {!d.revokedAt && (
+                  <View style={styles.colGap}>
+                    {!d.revokedAt && (
+                      <AppButton
+                        title="Revoke"
+                        variant="outline"
+                        compact
+                        loading={busyDeviceId === d.deviceId}
+                        onPress={() => confirmAndRevokeDevice(d.deviceId, d.deviceName, isCurrent)}
+                      />
+                    )}
                     <AppButton
-                      title="Revoke"
+                      title="Delete"
                       variant="danger"
                       compact
-                      loading={revokingId === d.deviceId}
-                      onPress={() => confirmAndRevokeDevice(d.deviceId, d.deviceName, isCurrent)}
+                      loading={busyDeviceId === d.deviceId}
+                      onPress={() => confirmAndDeleteDevice(d.deviceId, d.deviceName, isCurrent)}
                     />
-                  )}
+                  </View>
                 </View>
               );
             })

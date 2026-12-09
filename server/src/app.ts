@@ -36,6 +36,20 @@ export async function buildApp(deps: AppDependencies): Promise<{
     bodyLimit: 256 * 1024,
   });
 
+  // Allow empty-body POST/DELETE requests even if clients set Content-Type: application/json
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const raw = typeof body === 'string' ? body : '';
+    if (raw.trim().length === 0) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
+
   await app.register(helmet);
   await app.register(cors, {
     origin: deps.env.CORS_ORIGIN === '*' ? true : deps.env.CORS_ORIGIN,
