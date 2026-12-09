@@ -28,6 +28,7 @@ export class WebRTCManager {
   private pc: RTCPeerConnection | null = null;
   private localAudioStream: MediaStream | null = null;
   private localScreenStream: MediaStream | null = null;
+  private screenSender: ReturnType<RTCPeerConnection['addTrack']> | null = null;
   private remoteStream: MediaStream | null = null;
   private controlChannel: ReturnType<RTCPeerConnection['createDataChannel']> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
@@ -188,12 +189,20 @@ export class WebRTCManager {
     };
 
     this.localScreenStream = screenStream;
-    this.pc.addTrack(videoTrack, screenStream);
+    this.screenSender = this.pc.addTrack(videoTrack, screenStream);
     await this.createAndSendOffer(callId);
     return true;
   }
 
   async stopScreenShare(): Promise<void> {
+    if (this.pc && this.screenSender) {
+      try {
+        this.pc.removeTrack(this.screenSender);
+      } catch {
+        // ignore if peer connection is already closed
+      }
+      this.screenSender = null;
+    }
     if (this.localScreenStream) {
       for (const track of this.localScreenStream.getTracks()) {
         track.stop();

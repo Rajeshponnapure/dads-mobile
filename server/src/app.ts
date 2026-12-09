@@ -51,6 +51,11 @@ export async function buildApp(deps: AppDependencies): Promise<{
 
   const authenticate = createAuthMiddleware(deps.verifier, deps.store);
 
+  app.get('/', async () => ({
+    status: 'ok',
+    service: 'remote-assist-server',
+  }));
+
   app.get('/health', async () => ({
     status: 'ok',
     service: 'remote-assist-server',

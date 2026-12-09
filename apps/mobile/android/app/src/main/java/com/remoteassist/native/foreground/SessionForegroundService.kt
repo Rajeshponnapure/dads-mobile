@@ -60,14 +60,20 @@ class SessionForegroundService : Service() {
 
                 ensureChannel()
                 val notification = buildNotification(peerName, voice, screen, control)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    var fgsType = 0
-                    if (voice) fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    if (screen) fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    if (fgsType == 0) fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    startForeground(NOTIFICATION_ID, notification, fgsType)
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val fgsType = if (voice) {
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        } else {
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                        }
+                        startForeground(NOTIFICATION_ID, notification, fgsType)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                } catch (_: SecurityException) {
+                    // Fail safely if OS revoked mic or projection permission mid-transition (SEC-AC-07)
+                    stopSelf()
                 }
             }
         }

@@ -37,6 +37,11 @@ export default function App() {
   const [route, setRoute] = useState<RouteName>('Splash');
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const iceServersRef = useRef<TurnIceServerConfig[]>([]);
+  const actionsRef = useRef<{
+    stopScreenShare: () => void;
+    disableRemoteControl: () => void;
+    endCall: () => void;
+  } | null>(null);
 
   const signaling = useMemo(() => new SignalingClient(), []);
 
@@ -101,16 +106,26 @@ export default function App() {
     const cap = await refreshCapabilities();
     const pushToken = await messaging().getToken().catch(() => null);
 
-    const [meRes, relsRes, invsRes, devsRes] = await Promise.all([
+    const [meRes, relsRes, invsRes, devsRes, activeCallsRes] = await Promise.all([
       api.getMe(),
       api.listRelationships(),
       api.getIncomingInvitations(),
       api.listDevices(),
+      api.getActiveCalls().catch(() => ({ calls: [] as CallRecord[] })),
     ]);
     useAppStore.getState().setUser(meRes.user);
     useAppStore.getState().setRelationships(relsRes.relationships);
     useAppStore.getState().setIncomingInvitations(invsRes.invitations);
     useAppStore.getState().setDevices(devsRes.devices);
+
+    const ringing = activeCallsRes.calls.find(
+      (c) => c.state === 'RINGING' && c.calleeId === meRes.user.userId,
+    );
+    if (ringing && !useAppStore.getState().activeCall) {
+      const peer = relsRes.relationships.find((r) => r.peer.userId === ringing.callerId)?.peer;
+      useAppStore.getState().setActiveCall(ringing, peer?.displayName ?? 'Trusted Contact');
+      setRoute('Call');
+    }
 
     await api.registerDevice({
       deviceId: devId,
@@ -217,20 +232,27 @@ export default function App() {
     });
 
     const subNotif = addNotificationActionListener((action) => {
-      if (action === 'STOP_SHARING') actions.stopScreenShare();
-      if (action === 'DISABLE_CONTROL') actions.disableRemoteControl();
-      if (action === 'END_ALL') actions.endCall();
+      if (action === 'STOP_SHARING') actionsRef.current?.stopScreenShare();
+      if (action === 'DISABLE_CONTROL') actionsRef.current?.disableRemoteControl();
+      if (action === 'END_ALL') actionsRef.current?.endCall();
     });
 
     const subA11y = addAccessibilityStatusListener((connected) => {
       useAppStore.getState().setAccessibilityConnected(connected);
       if (!connected) {
-        actions.disableRemoteControl();
+        actionsRef.current?.disableRemoteControl();
+      }
+    });
+
+    const unsubFcm = messaging().onMessage(async (msg) => {
+      if (msg.data?.type === 'INCOMING_CALL') {
+        refreshAll().catch(() => undefined);
       }
     });
 
     return () => {
       unsubAuth();
+      unsubFcm();
       subNotif.remove();
       subA11y.remove();
     };
@@ -447,6 +469,8 @@ export default function App() {
     }),
     [api, refreshAll, refreshCapabilities, syncForegroundNotification, webrtc],
   );
+
+  actionsRef.current = actions;
 
   return (
     <SafeAreaProvider>

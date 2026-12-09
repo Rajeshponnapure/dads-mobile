@@ -11,7 +11,8 @@ if (file("google-services.json").exists()) {
  */
 react {
     /* Folders */
-    root = file("../../../../")
+    root = file("../../")
+    entryFile = file("../../index.js")
     reactNativeDir = file("../../../../node_modules/react-native")
     codegenDir = file("../../../../node_modules/@react-native/codegen")
     cliFile = file("../../../../node_modules/react-native/cli.js")
@@ -43,8 +44,7 @@ react {
     // extraPackagerArgs = []
 
     /* Hermes Commands */
-    //   The hermes compiler command to run. By default it is 'hermesc'
-    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
+    hermesCommand = "../../node_modules/hermes-compiler/hermesc/%OS-BIN%/hermesc"
     //
     //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
     // hermesFlags = ["-O", "-output-source-map"]
@@ -77,6 +77,11 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.remoteassist"
+    externalNativeBuild {
+        cmake {
+            buildStagingDirectory file("${System.getProperty('java.io.tmpdir')}/dmx")
+        }
+    }
     defaultConfig {
         applicationId "mobile.control"
         minSdkVersion rootProject.ext.minSdkVersion

@@ -168,6 +168,10 @@ export class ApiClient {
     return this.request<{ calls: CallRecord[] }>('GET', '/v1/calls/history');
   }
 
+  getActiveCalls() {
+    return this.request<{ calls: CallRecord[] }>('GET', '/v1/calls/active');
+  }
+
   createRemoteRequest(payload: {
     callId: string | null;
     requesterDeviceId: string;
