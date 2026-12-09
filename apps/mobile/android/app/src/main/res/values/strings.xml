@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Dad\'s Mobile</string>
+    <string name="accessibility_service_description">Allows a trusted, session-approved assistant to perform explicit touch gestures (tap, long press, swipe, scroll, drag) while you are actively sharing your screen. You can disable this at any time.</string>
+</resources>

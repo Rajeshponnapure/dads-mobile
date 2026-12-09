@@ -1,0 +1,31 @@
+{
+  "name": "android-remote-assistance",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android Remote Assistance & Real-Time Voice Calling Application",
+  "workspaces": [
+    "packages/shared-types",
+    "packages/validation",
+    "server",
+    "apps/mobile"
+  ],
+  "scripts": {
+    "build:packages": "npm run build --workspace=packages/shared-types && npm run build --workspace=packages/validation",
+    "build:server": "npm run build:packages && npm run build --workspace=server",
+    "typecheck": "npm run typecheck --workspace=packages/shared-types && npm run typecheck --workspace=packages/validation && npm run typecheck --workspace=server && npm run typecheck --workspace=apps/mobile",
+    "test:packages": "npm test --workspace=packages/shared-types && npm test --workspace=packages/validation",
+    "test:server": "npm test --workspace=server",
+    "test:mobile": "npm test --workspace=apps/mobile",
+    "test": "npm run test:packages && npm run test:server && npm run test:mobile",
+    "lint": "npm run lint --workspace=server && npm run lint --workspace=apps/mobile",
+    "format:check": "prettier --check \"packages/*/src/**/*.ts\" \"server/src/**/*.ts\" \"apps/mobile/src/**/*.{ts,tsx}\"",
+    "format": "prettier --write \"packages/*/src/**/*.ts\" \"server/src/**/*.ts\" \"apps/mobile/src/**/*.{ts,tsx}\""
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

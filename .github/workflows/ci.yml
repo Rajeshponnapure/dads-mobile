@@ -1,0 +1,65 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  packages-and-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Format check
+        run: npm run format:check
+      - name: Build shared packages
+        run: npm run build:packages
+      - name: Typecheck & Lint server
+        run: |
+          npm run typecheck --workspace=server
+          npm run lint --workspace=server
+      - name: Test packages & server
+        run: |
+          npm run test:packages
+          npm run test:server
+
+  mobile-checks-and-android-debug:
+    runs-on: ubuntu-latest
+    needs: packages-and-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Install dependencies
+        run: npm ci
+      - name: Build shared packages
+        run: npm run build:packages
+      - name: Mobile typecheck, lint & unit tests
+        run: |
+          npm run typecheck --workspace=apps/mobile
+          npm run lint --workspace=apps/mobile
+          npm run test:mobile
+      - name: Android Debug Build
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified

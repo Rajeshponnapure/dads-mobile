@@ -1,0 +1,86 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // SEC-DP-01: Default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Users: owner can read their own profile; writes are mediated by backend API
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+
+      // Devices: owner can read their own devices; registration/revocation via backend API
+      match /devices/{deviceId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+    }
+
+    // Trusted relationships: visible only to participants; all writes via backend
+    match /relationships/{relationshipId} {
+      allow read: if isSignedIn() &&
+        (resource.data.requesterId == request.auth.uid ||
+         resource.data.recipientId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Pairing invitations: never readable/writable directly by client (hashes & attempt counts)
+    match /pairingInvitations/{invitationId} {
+      allow read, write: if false;
+    }
+
+    // Calls: visible only to caller or callee; state transitions strictly backend-only (SEC-DP-02)
+    match /calls/{callId} {
+      allow read: if isSignedIn() &&
+        (resource.data.callerId == request.auth.uid ||
+         resource.data.calleeId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Remote assistance requests: participant-scoped reads; backend-only writes
+    match /remoteRequests/{requestId} {
+      allow read: if isSignedIn() &&
+        (resource.data.requesterId == request.auth.uid ||
+         resource.data.targetUserId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Remote sessions & consents: participant-scoped reads; backend-only writes
+    match /remoteSessions/{sessionId} {
+      allow read: if isSignedIn() &&
+        (resource.data.requesterId == request.auth.uid ||
+         resource.data.targetUserId == request.auth.uid);
+      allow write: if false;
+
+      match /consents/{consentId} {
+        allow read: if isSignedIn() &&
+          (get(/databases/$(database)/documents/remoteSessions/$(sessionId)).data.requesterId == request.auth.uid ||
+           get(/databases/$(database)/documents/remoteSessions/$(sessionId)).data.targetUserId == request.auth.uid);
+        allow write: if false;
+      }
+    }
+
+    // Audit events, blocks, and abuse reports: backend-only
+    match /auditEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /blocks/{blockId} {
+      allow read, write: if false;
+    }
+
+    match /abuseReports/{reportId} {
+      allow read, write: if false;
+    }
+  }
+}

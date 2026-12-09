@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Environment & Secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+*firebase-adminsdk*.json
+service-account*.json
+
+# Build artifacts
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Android / Gradle
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
+apps/mobile/android/app/build/
+apps/mobile/android/build/
+apps/mobile/android/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Metro / React Native
+.metro-health-check*
+apps/mobile/.bundle/
+
+# Logs & OS
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

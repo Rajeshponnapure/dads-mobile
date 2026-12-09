@@ -1,0 +1,235 @@
+import type {
+  AuditEvent,
+  CallRecord,
+  DeviceCapabilitySnapshot,
+  DeviceRecord,
+  PairingInvitationSummary,
+  PublicUserSummary,
+  RemoteAccessRequest,
+  RemoteCapability,
+  RemoteSessionRecord,
+  TrustedRelationship,
+  TurnIceServerConfig,
+  UserProfile,
+} from '@remote-assist/shared-types';
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class ApiClient {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly getIdToken: () => Promise<string | null>,
+    private readonly getDeviceId: () => Promise<string>,
+  ) {}
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const token = await this.getIdToken();
+    if (!token) {
+      throw new ApiError(401, 'NO_TOKEN', 'Authentication required');
+    }
+    const deviceId = await this.getDeviceId();
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'x-device-id': deviceId,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      throw new ApiError(
+        res.status,
+        typeof data.error === 'string' ? data.error : 'API_ERROR',
+        typeof data.message === 'string' ? data.message : `Request failed (${res.status})`,
+      );
+    }
+    return data as T;
+  }
+
+  getMe() {
+    return this.request<{ user: UserProfile }>('GET', '/v1/users/me');
+  }
+
+  updateProfile(payload: { displayName: string; publicHandle: string; discoverable: boolean }) {
+    return this.request<{ user: UserProfile }>('PUT', '/v1/users/me', payload);
+  }
+
+  searchUsers(q: string) {
+    return this.request<{ users: PublicUserSummary[] }>('GET', `/v1/users/search?q=${encodeURIComponent(q)}`);
+  }
+
+  deleteAccount() {
+    return this.request<{ deleted: boolean }>('DELETE', '/v1/users/me');
+  }
+
+  registerDevice(payload: {
+    deviceId: string;
+    deviceName: string;
+    pushToken: string | null;
+    capabilityProfile: DeviceCapabilitySnapshot;
+  }) {
+    return this.request<{ device: DeviceRecord }>('POST', '/v1/devices/register', payload);
+  }
+
+  listDevices() {
+    return this.request<{ devices: DeviceRecord[] }>('GET', '/v1/devices');
+  }
+
+  revokeDevice(deviceId: string) {
+    return this.request<{ revoked: boolean }>('POST', `/v1/devices/${encodeURIComponent(deviceId)}/revoke`);
+  }
+
+  createOneTimeCode(issuerDeviceId: string) {
+    return this.request<{ invitation: PairingInvitationSummary; oneTimeCode: string }>(
+      'POST',
+      '/v1/pairing/invitations',
+      { issuerDeviceId, mode: 'ONE_TIME_CODE' },
+    );
+  }
+
+  sendDirectInvite(issuerDeviceId: string, targetUserId: string) {
+    return this.request<{ invitation: PairingInvitationSummary }>('POST', '/v1/pairing/invitations', {
+      issuerDeviceId,
+      targetUserId,
+      mode: 'DIRECT_INVITE',
+    });
+  }
+
+  getIncomingInvitations() {
+    return this.request<{ invitations: PairingInvitationSummary[] }>('GET', '/v1/pairing/invitations/incoming');
+  }
+
+  redeemPairingCode(code: string, deviceId: string) {
+    return this.request<{ relationship: TrustedRelationship; issuer: { userId: string; displayName: string; deviceName: string } }>(
+      'POST',
+      '/v1/pairing/redeem-code',
+      { code, deviceId },
+    );
+  }
+
+  respondToInvitation(invitationId: string, decision: 'APPROVE' | 'REJECT', deviceId: string) {
+    return this.request<{ status: string; relationship?: TrustedRelationship }>(
+      'POST',
+      `/v1/pairing/invitations/${encodeURIComponent(invitationId)}/respond`,
+      { decision, deviceId },
+    );
+  }
+
+  listRelationships() {
+    return this.request<{ relationships: Array<TrustedRelationship & { peer: PublicUserSummary }> }>(
+      'GET',
+      '/v1/relationships',
+    );
+  }
+
+  removeRelationship(relationshipId: string) {
+    return this.request<{ removed: boolean }>('DELETE', `/v1/relationships/${encodeURIComponent(relationshipId)}`);
+  }
+
+  createCall(calleeId: string, callerDeviceId: string, idempotencyKey: string) {
+    return this.request<{ call: CallRecord; iceServers: TurnIceServerConfig[] }>('POST', '/v1/calls', {
+      calleeId,
+      callerDeviceId,
+      idempotencyKey,
+    });
+  }
+
+  respondCall(callId: string, decision: 'ACCEPT' | 'REJECT' | 'BUSY', calleeDeviceId: string, idempotencyKey: string) {
+    return this.request<{ call: CallRecord; iceServers: TurnIceServerConfig[] }>(
+      'POST',
+      `/v1/calls/${encodeURIComponent(callId)}/respond`,
+      { decision, calleeDeviceId, idempotencyKey },
+    );
+  }
+
+  endCall(
+    callId: string,
+    reason: 'USER_ENDED' | 'CANCELLED' | 'TIMEOUT' | 'NETWORK_FAILURE' | 'REVOKED',
+    idempotencyKey: string,
+  ) {
+    return this.request<{ call: CallRecord }>('POST', `/v1/calls/${encodeURIComponent(callId)}/end`, {
+      reason,
+      idempotencyKey,
+    });
+  }
+
+  getCallHistory() {
+    return this.request<{ calls: CallRecord[] }>('GET', '/v1/calls/history');
+  }
+
+  createRemoteRequest(payload: {
+    callId: string | null;
+    requesterDeviceId: string;
+    targetUserId: string;
+    targetDeviceId: string;
+    requestedCapabilities: RemoteCapability[];
+    idempotencyKey: string;
+  }) {
+    return this.request<{ request: RemoteAccessRequest }>('POST', '/v1/remote-requests', payload);
+  }
+
+  respondRemoteRequest(
+    requestId: string,
+    payload: {
+      decision: 'APPROVE' | 'REJECT';
+      targetDeviceId: string;
+      approvedCapabilities: RemoteCapability[];
+      nonce: string;
+    },
+  ) {
+    return this.request<{ request: RemoteAccessRequest; session: RemoteSessionRecord | null }>(
+      'POST',
+      `/v1/remote-requests/${encodeURIComponent(requestId)}/respond`,
+      payload,
+    );
+  }
+
+  updateSessionConsent(
+    sessionId: string,
+    payload: { capability: RemoteCapability; action: 'GRANT' | 'REVOKE'; deviceId: string; nonce: string },
+  ) {
+    return this.request<{ session: RemoteSessionRecord }>(
+      'POST',
+      `/v1/sessions/${encodeURIComponent(sessionId)}/consents`,
+      payload,
+    );
+  }
+
+  stopSession(sessionId: string) {
+    return this.request<{ session: RemoteSessionRecord }>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/stop`);
+  }
+
+  getSessionHistory() {
+    return this.request<{ sessions: RemoteSessionRecord[] }>('GET', '/v1/sessions/history');
+  }
+
+  blockUser(targetUserId: string) {
+    return this.request<{ blocked: boolean }>('POST', `/v1/blocks/${encodeURIComponent(targetUserId)}`);
+  }
+
+  reportAbuse(payload: {
+    reportedUserId: string;
+    category: 'HARASSMENT' | 'SCAM_IMPERSONATION' | 'UNWANTED_REQUESTS' | 'MALICIOUS_CONTROL' | 'OTHER';
+    description: string;
+    sessionId: string | null;
+    callId: string | null;
+    alsoBlock: boolean;
+  }) {
+    return this.request<{ reportId: string; status: string }>('POST', '/v1/reports', payload);
+  }
+
+  getAuditLog() {
+    return this.request<{ events: AuditEvent[] }>('GET', '/v1/audit/me');
+  }
+}

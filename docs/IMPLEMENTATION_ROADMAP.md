@@ -1,0 +1,17 @@
+# Implementation Roadmap
+
+Following PRD Section 16, delivery is organized into sequential phase gates. No phase is closed until implementation, tests, documentation, and evidence are complete.
+
+| Phase | Scope | Primary Outputs | Exit Gate | Status |
+|---|---|---|---|---|
+| **Phase 0** | Discovery, official docs research, architecture, ADRs, risk register, traceability | `docs/PRD_REFERENCE.md`, `REQUIREMENTS_TRACEABILITY.md`, `ARCHITECTURE.md`, `SECURITY_ARCHITECTURE.md`, `TEST_STRATEGY.md`, `DECISIONS.md`, `RISK_REGISTER.md` | Architecture & technical decisions frozen | `IN PROGRESS` |
+| **Phase 1** | Monorepo & RN foundation, TypeScript strictness, navigation, design system, lint/test/CI | `apps/mobile`, `packages/shared-types`, `packages/validation`, `.github/workflows`, `.env.example` | Clean install, typecheck, lint, baseline unit tests, debug Android build | `PENDING` |
+| **Phase 2** | Backend & Identity: Fastify API, Firebase Admin auth verification, Firestore schema & rules, audit, observability | `server/`, `infrastructure/firebase/firestore.rules`, `docs/API_SPECIFICATION.md`, `docs/DATABASE_SCHEMA.md` | Auth/authz unit + integration + negative tests pass; zero secrets committed | `PENDING` |
+| **Phase 3** | Pairing, Devices & Abuse Prevention: registration, CSPRNG pairing codes, trusted contacts, block/report | Pairing & device APIs/UI, rate limits, abuse endpoints, tests | Positive and negative pairing/enumeration/block tests pass | `PENDING` |
+| **Phase 4** | Voice Calling: WebRTC audio, Socket.IO signaling, call state machine, FCM, audio routing | `react-native-webrtc` audio, `AudioRoutingModule`, call screens, FCM handlers | Call state machine tests + two-device physical voice call validation | `PENDING` |
+| **Phase 5** | Native Android Foundation: Kotlin modules, MediaProjection, Foreground services, AccessibilityService, Capabilities | Kotlin bridge & services, `AndroidManifest.xml`, `ANDROID_PERMISSIONS.md`, diagnostics UI | Native lifecycle, permission, and revocation tests pass | `PENDING` |
+| **Phase 6** | Remote Assistance & Screen Sharing: 6-layer consent engine, screen share viewer, adaptive quality, audit | Consent API/UI, `ScreenCaptureModule`, viewer UI, audit logs | Consent isolation & capture-only-after-approval tests pass | `PENDING` |
+| **Phase 7** | Remote Interaction: Accessibility gesture pipeline, coordinate transform, Data Channel, rate/replay protection | `RemoteControlAccessibilityService`, Data Channel protocol, control UI | Only allowlisted gestures work; immediate disable & negative tests pass | `PENDING` |
+| **Phase 8** | Concurrent Media & Resilience: voice priority, adaptive bitrate/FPS, ICE/TURN fallback, deterministic cleanup | Adaptive media controller, TURN config, leak/network tests | Voice remains intelligible under constrained bandwidth with screen sharing | `PENDING` |
+| **Phase 9** | Security, Compatibility & Policy Validation: threat model verification, OEM matrix, Play policy review | `THREAT_MODEL.md`, `DEVICE_COMPATIBILITY_MATRIX.md`, `TEST_RESULTS.md`, `GOOGLE_PLAY_RELEASE_CHECKLIST.md` | 100% security negative tests pass; physical device evidence recorded | `PENDING` |
+| **Phase 10** | Production Engineering & Release: prod Firebase, backend/TURN deployment, release signing, APK/AAB, handover | Signed APK & AAB, `DEPLOYMENT.md`, `TROUBLESHOOTING.md`, `CHANGELOG.md` | Release checklist signed off; APK/AAB verified | `PENDING` |

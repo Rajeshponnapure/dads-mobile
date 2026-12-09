@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: remote-assist-server
+    runtime: docker
+    dockerfilePath: ./infrastructure/deployment/Dockerfile.server
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: HOST
+        value: 0.0.0.0
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: USE_FIREBASE_EMULATOR
+        value: "false"
+      - key: PAIRING_HASH_SECRET
+        generateValue: true
+      - key: SESSION_TOKEN_SECRET
+        generateValue: true
+      - key: STUN_URLS
+        value: stun:stun.l.google.com:19302
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_STATIC_AUTH_SECRET
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
