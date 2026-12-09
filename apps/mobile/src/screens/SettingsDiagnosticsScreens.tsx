@@ -1,40 +1,63 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import auth from '@react-native-firebase/auth';
 import type { CallRecord, RemoteSessionRecord } from '@remote-assist/shared-types';
-import { AppButton, Card, ScreenContainer, StatusBadge, useTheme } from '../components/UI';
+import { AppButton, Card, formatReadableDate, ScreenContainer, StatusBadge, useTheme } from '../components/UI';
 import { useAppStore } from '../state/useAppStore';
-import { DeviceCapabilitiesBridge } from '../native/NativeModules';
-import { requestBluetoothPermission, requestMicrophonePermission, requestNotificationPermission } from '../services/RuntimePermissions';
+import { DeviceCapabilitiesBridge, IncomingCallBridge } from '../native/NativeModules';
+import {
+  requestBluetoothPermission,
+  requestCameraPermission,
+  requestMicrophonePermission,
+  requestNotificationPermission,
+} from '../services/RuntimePermissions';
 import type { ApiClient } from '../services/ApiClient';
 
 export function HistoryScreen({ api }: { api: ApiClient }) {
   const theme = useTheme();
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [sessions, setSessions] = useState<RemoteSessionRecord[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = async () => {
+    setRefreshing(true);
+    try {
+      const [c, s] = await Promise.all([api.getCallHistory(), api.getSessionHistory()]);
+      setCalls(c.calls);
+      setSessions(s.sessions);
+    } catch {
+      // ignore if offline
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
-    Promise.all([api.getCallHistory(), api.getSessionHistory()])
-      .then(([c, s]) => {
-        setCalls(c.calls);
-        setSessions(s.sessions);
-      })
-      .catch(() => undefined);
+    load().catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
   return (
-    <ScreenContainer>
+    <ScreenContainer refreshing={refreshing} onRefresh={load}>
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>Call History</Text>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>Recent Calls</Text>
         {calls.length === 0 ? (
           <Text style={{ color: theme.colors.textSecondary }}>No calls recorded yet.</Text>
         ) : (
           calls.map((c) => (
             <View key={c.callId} style={[styles.row, { borderColor: theme.colors.border }]}>
-              <Text style={{ color: theme.colors.text, fontWeight: '600' }}>
-                {c.state} • {c.terminationReason ?? 'Active'}
-              </Text>
-              <Text style={{ color: theme.colors.textSecondary }}>{c.createdAt}</Text>
+              <View style={styles.rowBetween}>
+                <StatusBadge
+                  label={c.state}
+                  tone={c.state === 'ENDED' || c.state === 'CONNECTED' ? 'success' : 'warning'}
+                />
+                <Text style={{ color: theme.colors.textSecondary }}>{formatReadableDate(c.createdAt)}</Text>
+              </View>
+              {c.terminationReason && (
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
+                  Reason: {c.terminationReason}
+                </Text>
+              )}
             </View>
           ))
         )}
@@ -47,10 +70,16 @@ export function HistoryScreen({ api }: { api: ApiClient }) {
         ) : (
           sessions.map((s) => (
             <View key={s.sessionId} style={[styles.row, { borderColor: theme.colors.border }]}>
-              <Text style={{ color: theme.colors.text, fontWeight: '600' }}>
-                {s.status} • Approved: {s.approvedCapabilities.join(', ')}
+              <View style={styles.rowBetween}>
+                <StatusBadge
+                  label={s.status}
+                  tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}
+                />
+                <Text style={{ color: theme.colors.textSecondary }}>{formatReadableDate(s.startedAt)}</Text>
+              </View>
+              <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+                Capabilities: {s.approvedCapabilities.join(', ')}
               </Text>
-              <Text style={{ color: theme.colors.textSecondary }}>{s.startedAt}</Text>
             </View>
           ))
         )}
@@ -70,17 +99,17 @@ export function DiagnosticsAndPermissionsScreen({
   return (
     <ScreenContainer>
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>Device Compatibility Diagnostics</Text>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>Phone Compatibility</Text>
         {cap ? (
           <>
-            <Text style={{ color: theme.colors.text }}>
+            <Text style={[styles.deviceTitle, { color: theme.colors.text }]}>
               {cap.manufacturer} {cap.model} • Android {cap.androidVersion} (API {cap.apiLevel})
             </Text>
             <Text style={{ color: theme.colors.textSecondary }}>
-              Screen: {cap.screenWidthPx}x{cap.screenHeightPx} ({cap.densityDpi} dpi) • RAM: {cap.totalMemoryMb} MB • Arch: {cap.cpuArch}
+              Screen: {cap.screenWidthPx}×{cap.screenHeightPx} ({cap.densityDpi} dpi) • RAM: {cap.totalMemoryMb} MB
             </Text>
             <Text style={{ color: theme.colors.textSecondary }}>
-              HW Encoders: {cap.supportedVideoCodecs.join(', ') || 'None detected'}
+              Video Encoders: {cap.supportedVideoCodecs.join(', ') || 'Software fallback'}
             </Text>
             <StatusBadge
               label={`Voice: ${cap.voiceCalling.status} — ${cap.voiceCalling.reason}`}
@@ -98,13 +127,13 @@ export function DiagnosticsAndPermissionsScreen({
         ) : (
           <Text style={{ color: theme.colors.textSecondary }}>Collecting device capabilities...</Text>
         )}
-        <AppButton title="Re-run Capability Check" onPress={onRefreshCapabilities} />
+        <AppButton title="Refresh Diagnostics" onPress={onRefreshCapabilities} />
       </Card>
 
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>Permissions & Android Settings</Text>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>Permissions & OEM Battery Setup</Text>
         <AppButton
-          title="Request Microphone Permission"
+          title="1. Allow Microphone (Voice Calls)"
           variant="outline"
           onPress={async () => {
             await requestMicrophonePermission();
@@ -112,7 +141,7 @@ export function DiagnosticsAndPermissionsScreen({
           }}
         />
         <AppButton
-          title="Request Notification Permission"
+          title="2. Allow Notifications (Incoming Calls)"
           variant="outline"
           onPress={async () => {
             await requestNotificationPermission();
@@ -120,7 +149,20 @@ export function DiagnosticsAndPermissionsScreen({
           }}
         />
         <AppButton
-          title="Request Bluetooth Audio Permission"
+          title="3. Allow Camera (Video Calls)"
+          variant="outline"
+          onPress={async () => {
+            await requestCameraPermission();
+            await onRefreshCapabilities();
+          }}
+        />
+        <AppButton
+          title="4. Allow Lockscreen Full-Screen Calls (Android 14+)"
+          variant="outline"
+          onPress={() => IncomingCallBridge.openFullScreenIntentSettings()}
+        />
+        <AppButton
+          title="5. Allow Bluetooth Audio"
           variant="outline"
           onPress={async () => {
             await requestBluetoothPermission();
@@ -128,18 +170,18 @@ export function DiagnosticsAndPermissionsScreen({
           }}
         />
         <AppButton
-          title="Open Accessibility Settings (Optional)"
-          variant="outline"
-          onPress={() => DeviceCapabilitiesBridge.openAccessibilitySettings()}
-        />
-        <AppButton
-          title="Open Battery Optimization Guidance (OEM)"
+          title="6. Battery Optimization (Xiaomi / Redmi)"
           variant="outline"
           onPress={() => DeviceCapabilitiesBridge.openBatteryOptimizationSettings()}
         />
         <AppButton
-          title="Open App System Settings"
+          title="7. Accessibility Settings (Optional Control)"
           variant="outline"
+          onPress={() => DeviceCapabilitiesBridge.openAccessibilitySettings()}
+        />
+        <AppButton
+          title="Open Android App Settings"
+          variant="ghost"
           onPress={() => DeviceCapabilitiesBridge.openAppDetailsSettings()}
         />
       </Card>
@@ -151,40 +193,133 @@ export function SettingsAndHelpScreen({
   api,
   onNavigate,
   onSignedOut,
+  onProfileSaved,
 }: {
   api: ApiClient;
   onNavigate: (s: string) => void;
   onSignedOut: () => void;
+  onProfileSaved: () => Promise<void>;
 }) {
   const theme = useTheme();
+  const user = useAppStore((s) => s.user);
   const isDark = useAppStore((s) => s.isDarkTheme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const [displayName, setDisplayName] = useState(user?.displayName ?? '');
+  const [publicHandle, setPublicHandle] = useState(user?.publicHandle ?? '');
+  const [discoverable, setDiscoverable] = useState(user?.discoverable ?? false);
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ text: string; ok: boolean } | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setDisplayName(user.displayName);
+      setPublicHandle(user.publicHandle);
+      setDiscoverable(user.discoverable);
+    }
+  }, [user]);
+
+  const handleSaveProfile = async () => {
+    setSaving(true);
+    setStatusMsg(null);
+    try {
+      await api.updateProfile({
+        displayName: displayName.trim(),
+        publicHandle: publicHandle.trim().toLowerCase(),
+        discoverable,
+      });
+      await onProfileSaved();
+      setStatusMsg({ text: 'Profile saved!', ok: true });
+    } catch (e) {
+      setStatusMsg({ text: e instanceof Error ? e.message : 'Failed to update profile', ok: false });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = () => {
+    Alert.alert(
+      'Delete Account?',
+      'This removes your profile, devices, and trusted contacts permanently.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.deleteAccount();
+              await auth().signOut();
+              onSignedOut();
+            } catch (e) {
+              setStatusMsg({
+                text: e instanceof Error ? e.message : 'Please sign out and sign back in before deleting.',
+                ok: false,
+              });
+            }
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <ScreenContainer>
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>Appearance & Preferences</Text>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>Your Profile</Text>
+        <TextInput
+          placeholder="Display Name (e.g. Dad)"
+          placeholderTextColor={theme.colors.textSecondary}
+          value={displayName}
+          onChangeText={setDisplayName}
+          style={[
+            styles.input,
+            { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.background },
+          ]}
+        />
+        <TextInput
+          placeholder="Handle (lowercase letters, numbers, _)"
+          placeholderTextColor={theme.colors.textSecondary}
+          autoCapitalize="none"
+          value={publicHandle}
+          onChangeText={setPublicHandle}
+          style={[
+            styles.input,
+            { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.background },
+          ]}
+        />
+        <View style={styles.switchRow}>
+          <Text style={{ color: theme.colors.text }}>Allow Search Discovery</Text>
+          <Switch value={discoverable} onValueChange={setDiscoverable} />
+        </View>
+        <AppButton title="Save Profile" onPress={handleSaveProfile} loading={saving} />
+        {statusMsg && (
+          <Text style={{ color: statusMsg.ok ? theme.colors.success : theme.colors.error }}>{statusMsg.text}</Text>
+        )}
+      </Card>
+
+      <Card>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>Appearance & Management</Text>
         <View style={styles.switchRow}>
           <Text style={{ color: theme.colors.text }}>Dark Theme</Text>
           <Switch value={isDark} onValueChange={toggleTheme} />
         </View>
         <AppButton title="Manage Trusted Contacts" variant="outline" onPress={() => onNavigate('Contacts')} />
-        <AppButton title="Manage Devices" variant="outline" onPress={() => onNavigate('Devices')} />
+        <AppButton title="Manage Registered Devices" variant="outline" onPress={() => onNavigate('Devices')} />
+        <AppButton title="Compatibility & Permissions" variant="outline" onPress={() => onNavigate('Diagnostics')} />
       </Card>
 
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>Help & Troubleshooting</Text>
-        <Text style={{ color: theme.colors.textSecondary }}>
-          • Incoming calls delayed on Xiaomi/Redmi/OPPO/Vivo? Disable battery saver restrictions in Android Settings using Diagnostics → Battery Optimization.{'\n'}
-          • Black screen during banking/password apps? Android's FLAG_SECURE protects sensitive screens and cannot be captured.{'\n'}
-          • Remote gestures not working? Ensure both Screen Sharing and Dad's Mobile AccessibilityService are enabled and session control consent is granted.
+        <Text style={[styles.helpText, { color: theme.colors.textSecondary }]}>
+          • Calls delayed on Xiaomi/Redmi? Open Diagnostics → Battery Optimization and choose "No restrictions".{'\n'}
+          • Black screen on banking apps? Android's FLAG_SECURE blocks capture on sensitive apps.{'\n'}
+          • Remote gestures not tapping? Make sure Screen Sharing is active AND Dad's Mobile Accessibility is enabled in Settings.
         </Text>
       </Card>
 
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.error }]}>Account & Data Controls</Text>
-        {statusMsg && <Text style={{ color: theme.colors.error }}>{statusMsg}</Text>}
+        <Text style={[styles.heading, { color: theme.colors.error }]}>Account</Text>
         <AppButton
           title="Sign Out"
           variant="outline"
@@ -193,26 +328,24 @@ export function SettingsAndHelpScreen({
             onSignedOut();
           }}
         />
-        <AppButton
-          title="Delete Account & Data"
-          variant="danger"
-          onPress={async () => {
-            try {
-              await api.deleteAccount();
-              await auth().signOut();
-              onSignedOut();
-            } catch (e) {
-              setStatusMsg(e instanceof Error ? e.message : 'Account deletion requires recent sign-in');
-            }
-          }}
-        />
+        <AppButton title="Delete Account & Data" variant="danger" onPress={confirmDelete} />
       </Card>
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  heading: { fontSize: 19, fontWeight: '700' },
-  row: { paddingVertical: 8, borderBottomWidth: 1, gap: 4 },
+  heading: { fontSize: 19, fontWeight: '800' },
+  deviceTitle: { fontSize: 15, fontWeight: '700' },
+  row: { paddingVertical: 10, borderBottomWidth: 1, gap: 6 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 15,
+  },
+  helpText: { fontSize: 13, lineHeight: 20 },
 });

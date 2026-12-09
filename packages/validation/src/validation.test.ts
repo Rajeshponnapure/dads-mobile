@@ -62,6 +62,29 @@ test('ControlCommandSchema rejects unknown fields, out-of-bounds coords, and dis
     start: { x: 0.5, y: 0.5 },
   });
   assert.equal(badType.success, false);
+
+  const pinch = ControlCommandSchema.safeParse({
+    version: 1,
+    sessionId: 'sess_123',
+    deviceId: 'dev_456',
+    seq: 4,
+    ts: Date.now(),
+    type: 'pinch',
+    start: { x: 0.5, y: 0.5 },
+    scaleDirection: 'in',
+  });
+  assert.equal(pinch.success, true);
+
+  const globalBack = ControlCommandSchema.safeParse({
+    version: 1,
+    sessionId: 'sess_123',
+    deviceId: 'dev_456',
+    seq: 5,
+    ts: Date.now(),
+    type: 'globalBack',
+    start: { x: 0.5, y: 0.5 },
+  });
+  assert.equal(globalBack.success, true);
 });
 
 test('isCommandFresh rejects stale commands beyond 3000ms window', () => {

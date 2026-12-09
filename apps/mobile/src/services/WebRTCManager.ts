@@ -19,14 +19,17 @@ export interface MediaTelemetry {
 }
 
 export type VideoQualityTier = 'HIGH_720P' | 'MEDIUM_540P' | 'LOW_360P';
+export type RemoteVideoKind = 'camera' | 'screen' | 'none';
 
 /**
- * Coordinates WebRTC audio (Opus), optional screen-sharing video (MediaProjection),
- * and optional authorized remote-control Data Channel with voice-first adaptive quality.
+ * Coordinates WebRTC voice (Opus), two-way camera video, MediaProjection screen sharing,
+ * and authorized remote-control Data Channel with voice-first adaptive quality.
  */
 export class WebRTCManager {
   private pc: RTCPeerConnection | null = null;
   private localAudioStream: MediaStream | null = null;
+  private localCameraStream: MediaStream | null = null;
+  private cameraSender: ReturnType<RTCPeerConnection['addTrack']> | null = null;
   private localScreenStream: MediaStream | null = null;
   private screenSender: ReturnType<RTCPeerConnection['addTrack']> | null = null;
   private remoteStream: MediaStream | null = null;
@@ -37,11 +40,18 @@ export class WebRTCManager {
   private activeSessionId: string | null = null;
   private controlConsentActive = false;
   private outgoingSeq = 0;
+  private pendingOffer: { callId: string; sdp: string } | null = null;
+  private pendingIceCandidates: Array<{
+    candidate: string;
+    sdpMid: string | null;
+    sdpMLineIndex: number | null;
+  }> = [];
 
   constructor(
     private readonly signaling: SignalingClient,
     private readonly callbacks: {
       onConnectionStateChange: (state: string) => void;
+      onLocalCameraStream: (stream: MediaStream | null) => void;
       onRemoteStream: (stream: MediaStream | null) => void;
       onScreenShareEndedBySystem: () => void;
       onTelemetry: (telemetry: MediaTelemetry, tier: VideoQualityTier) => void;
@@ -49,7 +59,11 @@ export class WebRTCManager {
     },
   ) {}
 
-  async initPeerConnection(callId: string, iceServers: TurnIceServerConfig[]): Promise<void> {
+  async initPeerConnection(
+    callId: string,
+    iceServers: TurnIceServerConfig[],
+    withVideo = false,
+  ): Promise<void> {
     await this.cleanupAll();
     this.activeCallId = callId;
 
@@ -96,7 +110,6 @@ export class WebRTCManager {
       }
     };
 
-    // Start voice audio only (CALL-10: no MediaProjection or Accessibility required)
     await AudioRoutingBridge.startCallAudio();
     const audioStream = await mediaDevices.getUserMedia({
       audio: true,
@@ -107,8 +120,90 @@ export class WebRTCManager {
       pc.addTrack(track, audioStream);
     }
 
+    if (withVideo) {
+      await this.attachLocalCamera(pc, callId);
+    }
+
     this.pc = pc;
     this.startTelemetryLoop();
+
+    if (this.pendingOffer && this.pendingOffer.callId === callId) {
+      const offer = this.pendingOffer;
+      this.pendingOffer = null;
+      await this.handleRemoteOffer(offer.callId, offer.sdp);
+    }
+    if (this.pendingIceCandidates.length > 0) {
+      const queued = [...this.pendingIceCandidates];
+      this.pendingIceCandidates = [];
+      for (const c of queued) {
+        await this.handleRemoteIceCandidate(c.candidate, c.sdpMid, c.sdpMLineIndex).catch(() => undefined);
+      }
+    }
+  }
+
+  private async attachLocalCamera(pc: RTCPeerConnection, callId: string): Promise<boolean> {
+    try {
+      const camStream = await mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: 'user',
+          width: 640,
+          height: 480,
+          frameRate: 24,
+        },
+      });
+      const vTrack = camStream.getVideoTracks()[0];
+      if (!vTrack) {
+        camStream.release();
+        return false;
+      }
+      this.localCameraStream = camStream;
+      this.cameraSender = pc.addTrack(vTrack, camStream);
+      this.callbacks.onLocalCameraStream(camStream);
+      this.signaling.emit('rtc:media-meta', { callId, videoKind: 'camera' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async toggleCamera(enabled: boolean): Promise<boolean> {
+    if (!this.pc || !this.activeCallId) return false;
+    if (enabled) {
+      if (this.localCameraStream) {
+        for (const t of this.localCameraStream.getVideoTracks()) {
+          t.enabled = true;
+        }
+        this.signaling.emit('rtc:media-meta', {
+          callId: this.activeCallId,
+          videoKind: this.localScreenStream ? 'screen' : 'camera',
+        });
+        return true;
+      }
+      const added = await this.attachLocalCamera(this.pc, this.activeCallId);
+      if (added) {
+        await this.createAndSendOffer(this.activeCallId);
+      }
+      return added;
+    } else {
+      if (this.localCameraStream) {
+        for (const t of this.localCameraStream.getVideoTracks()) {
+          t.enabled = false;
+        }
+      }
+      this.signaling.emit('rtc:media-meta', {
+        callId: this.activeCallId,
+        videoKind: this.localScreenStream ? 'screen' : 'none',
+      });
+      return false;
+    }
+  }
+
+  switchCamera(): void {
+    const track = this.localCameraStream?.getVideoTracks()[0] as
+      | (ReturnType<MediaStream['getVideoTracks']>[number] & { _switchCamera?: () => void })
+      | undefined;
+    track?._switchCamera?.();
   }
 
   async createAndSendOffer(callId: string): Promise<void> {
@@ -123,7 +218,10 @@ export class WebRTCManager {
   }
 
   async handleRemoteOffer(callId: string, sdp: string): Promise<void> {
-    if (!this.pc) return;
+    if (!this.pc) {
+      this.pendingOffer = { callId, sdp };
+      return;
+    }
     await this.pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp }));
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
@@ -140,7 +238,10 @@ export class WebRTCManager {
   }
 
   async handleRemoteIceCandidate(candidate: string, sdpMid: string | null, sdpMLineIndex: number | null): Promise<void> {
-    if (!this.pc) return;
+    if (!this.pc) {
+      this.pendingIceCandidates.push({ candidate, sdpMid, sdpMLineIndex });
+      return;
+    }
     await this.pc.addIceCandidate(
       new RTCIceCandidate({
         candidate,
@@ -171,11 +272,24 @@ export class WebRTCManager {
   /**
    * SCREEN-01 to SCREEN-03: Starts MediaProjection screen capture ONLY after L3+L4 consent.
    */
-  async startScreenShare(callId: string): Promise<boolean> {
+  async startScreenShare(
+    callId: string,
+    screenWidthPx?: number,
+    screenHeightPx?: number,
+  ): Promise<boolean> {
     if (!this.pc) return false;
     await this.stopScreenShare();
 
-    // Launches Android's system MediaProjection consent dialog
+    // Pause camera sender during screen sharing so the remote peer receives the shared screen cleanly
+    if (this.cameraSender && this.pc) {
+      try {
+        this.pc.removeTrack(this.cameraSender);
+      } catch {
+        // ignore
+      }
+      this.cameraSender = null;
+    }
+
     const screenStream = await (mediaDevices.getDisplayMedia as () => Promise<MediaStream>)();
     const videoTrack = screenStream.getVideoTracks()[0];
     if (!videoTrack) {
@@ -190,6 +304,12 @@ export class WebRTCManager {
 
     this.localScreenStream = screenStream;
     this.screenSender = this.pc.addTrack(videoTrack, screenStream);
+    this.signaling.emit('rtc:media-meta', {
+      callId,
+      videoKind: 'screen',
+      ...(screenWidthPx ? { screenWidthPx } : {}),
+      ...(screenHeightPx ? { screenHeightPx } : {}),
+    });
     await this.createAndSendOffer(callId);
     return true;
   }
@@ -199,7 +319,7 @@ export class WebRTCManager {
       try {
         this.pc.removeTrack(this.screenSender);
       } catch {
-        // ignore if peer connection is already closed
+        // ignore
       }
       this.screenSender = null;
     }
@@ -209,6 +329,9 @@ export class WebRTCManager {
       }
       this.localScreenStream.release();
       this.localScreenStream = null;
+    }
+    if (this.activeCallId) {
+      this.signaling.emit('rtc:media-meta', { callId: this.activeCallId, videoKind: 'none' });
     }
     await this.disableRemoteControl();
   }
@@ -245,6 +368,7 @@ export class WebRTCManager {
     start: { x: number; y: number },
     end?: { x: number; y: number },
     durationMs?: number,
+    scaleDirection?: 'in' | 'out',
   ): boolean {
     if (!this.controlChannel || (this.controlChannel as unknown as { readyState?: string }).readyState !== 'open') {
       return false;
@@ -260,6 +384,7 @@ export class WebRTCManager {
       start,
       ...(end ? { end } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(scaleDirection ? { scaleDirection } : {}),
     };
     this.controlChannel.send(JSON.stringify(cmd));
     return true;
@@ -268,7 +393,6 @@ export class WebRTCManager {
   private attachDataChannelListeners(ch: NonNullable<typeof this.controlChannel>): void {
     this.controlChannel = ch;
     (ch as unknown as { onmessage: (e: { data: string }) => void }).onmessage = async (event) => {
-      // SEC-RC-03: Fail closed if control consent is not active
       if (!this.controlConsentActive || !this.activeSessionId) {
         this.callbacks.onControlCommandRejected('CONSENT_INACTIVE');
         return;
@@ -315,7 +439,6 @@ export class WebRTCManager {
           }
         });
 
-        // MEDIA-04 / ADR-006: Voice priority adaptive quality step-down
         if (rttMs > 300 || packetLossPct > 5) {
           this.currentQualityTier = this.currentQualityTier === 'HIGH_720P' ? 'MEDIUM_540P' : 'LOW_360P';
         } else if (rttMs < 150 && packetLossPct < 2) {
@@ -345,15 +468,21 @@ export class WebRTCManager {
     }, 3000);
   }
 
-  /**
-   * MEDIA-06 / MEDIA-07: Deterministic cleanup of all tracks, peer connections, and audio resources.
-   */
   async cleanupAll(): Promise<void> {
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
     }
     await this.stopScreenShare();
+    if (this.localCameraStream) {
+      for (const track of this.localCameraStream.getTracks()) {
+        track.stop();
+      }
+      this.localCameraStream.release();
+      this.localCameraStream = null;
+      this.callbacks.onLocalCameraStream(null);
+    }
+    this.cameraSender = null;
     if (this.localAudioStream) {
       for (const track of this.localAudioStream.getTracks()) {
         track.stop();
@@ -375,6 +504,8 @@ export class WebRTCManager {
     }
     this.activeCallId = null;
     this.activeSessionId = null;
+    this.pendingOffer = null;
+    this.pendingIceCandidates = [];
     await AudioRoutingBridge.stopCallAudio().catch(() => undefined);
   }
 }

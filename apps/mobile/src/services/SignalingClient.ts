@@ -17,6 +17,8 @@ export class SignalingClient {
       onRtcOffer?: (payload: unknown) => void;
       onRtcAnswer?: (payload: unknown) => void;
       onRtcIceCandidate?: (payload: unknown) => void;
+      onRtcMediaMeta?: (payload: unknown) => void;
+      onPresenceUpdate?: (payload: unknown) => void;
       onRemoteRequest?: (payload: unknown) => void;
       onRemoteDecision?: (payload: unknown) => void;
       onConsentGrant?: (payload: unknown) => void;
@@ -44,6 +46,8 @@ export class SignalingClient {
     s.on('rtc:offer', (p) => handlers.onRtcOffer?.(p));
     s.on('rtc:answer', (p) => handlers.onRtcAnswer?.(p));
     s.on('rtc:ice-candidate', (p) => handlers.onRtcIceCandidate?.(p));
+    s.on('rtc:media-meta', (p) => handlers.onRtcMediaMeta?.(p));
+    s.on('presence:update', (p) => handlers.onPresenceUpdate?.(p));
     s.on('remote:request', (p) => handlers.onRemoteRequest?.(p));
     s.on('remote:decision', (p) => handlers.onRemoteDecision?.(p));
     s.on('consent:grant', (p) => handlers.onConsentGrant?.(p));

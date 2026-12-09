@@ -7,10 +7,11 @@ import android.graphics.Path
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import kotlin.math.min
 
 /**
- * CONTROL-05 / SEC-RC-06: Uses ONLY Android's public AccessibilityService.dispatchGesture() API.
- * Never reads window text, keystrokes, passwords, or clipboard contents.
+ * CONTROL-05 / SEC-RC-06: Uses ONLY Android's public AccessibilityService.dispatchGesture()
+ * and performGlobalAction() APIs. Never reads window text, keystrokes, passwords, or clipboard.
  */
 class RemoteControlAccessibilityService : AccessibilityService() {
 
@@ -54,8 +55,22 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         endNormX: Double?,
         endNormY: Double?,
         durationMs: Long,
+        scaleDirection: String?,
         callback: (Boolean, String?) -> Unit
     ) {
+        when (type) {
+            "globalBack" -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_BACK)
+                callback(ok, if (ok) null else "GLOBAL_BACK_FAILED")
+                return
+            }
+            "globalHome" -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_HOME)
+                callback(ok, if (ok) null else "GLOBAL_HOME_FAILED")
+                return
+            }
+        }
+
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -67,17 +82,23 @@ class RemoteControlAccessibilityService : AccessibilityService() {
             return
         }
 
-        val path = Path()
-        val effectiveDuration: Long
+        val builder = GestureDescription.Builder()
 
         when (type) {
             "tap" -> {
-                path.moveTo(start.x, start.y)
-                effectiveDuration = 60L
+                val path = Path().apply { moveTo(start.x, start.y) }
+                builder.addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            }
+            "doubleTap" -> {
+                val p1 = Path().apply { moveTo(start.x, start.y) }
+                val p2 = Path().apply { moveTo(start.x, start.y) }
+                builder.addStroke(GestureDescription.StrokeDescription(p1, 0L, 50L))
+                builder.addStroke(GestureDescription.StrokeDescription(p2, 95L, 50L))
             }
             "longPress" -> {
-                path.moveTo(start.x, start.y)
-                effectiveDuration = durationMs.coerceIn(500L, 2000L)
+                val path = Path().apply { moveTo(start.x, start.y) }
+                val dur = durationMs.coerceIn(500L, 2000L)
+                builder.addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
             }
             "swipe", "scroll", "drag" -> {
                 if (endNormX == null || endNormY == null) {
@@ -89,9 +110,34 @@ class RemoteControlAccessibilityService : AccessibilityService() {
                     callback(false, "OUT_OF_BOUNDS")
                     return
                 }
-                path.moveTo(start.x, start.y)
-                path.lineTo(end.x, end.y)
-                effectiveDuration = durationMs.coerceIn(100L, 3000L)
+                val path = Path().apply {
+                    moveTo(start.x, start.y)
+                    lineTo(end.x, end.y)
+                }
+                val dur = durationMs.coerceIn(100L, 3000L)
+                builder.addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
+            }
+            "pinch" -> {
+                val dir = scaleDirection ?: "in"
+                val span = min(metrics.widthPixels, metrics.heightPixels) * 0.18f
+                val inner = min(metrics.widthPixels, metrics.heightPixels) * 0.04f
+                val maxX = (metrics.widthPixels - 1).toFloat()
+                val leftStart = (start.x - (if (dir == "in") span else inner)).coerceIn(0f, maxX)
+                val leftEnd = (start.x - (if (dir == "in") inner else span)).coerceIn(0f, maxX)
+                val rightStart = (start.x + (if (dir == "in") span else inner)).coerceIn(0f, maxX)
+                val rightEnd = (start.x + (if (dir == "in") inner else span)).coerceIn(0f, maxX)
+
+                val pLeft = Path().apply {
+                    moveTo(leftStart, start.y)
+                    lineTo(leftEnd, start.y)
+                }
+                val pRight = Path().apply {
+                    moveTo(rightStart, start.y)
+                    lineTo(rightEnd, start.y)
+                }
+                val dur = durationMs.coerceIn(220L, 800L)
+                builder.addStroke(GestureDescription.StrokeDescription(pLeft, 0L, dur))
+                builder.addStroke(GestureDescription.StrokeDescription(pRight, 0L, dur))
             }
             else -> {
                 callback(false, "DISALLOWED_GESTURE_TYPE")
@@ -99,11 +145,8 @@ class RemoteControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        val stroke = GestureDescription.StrokeDescription(path, 0L, effectiveDuration)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-
         val dispatched = dispatchGesture(
-            gesture,
+            builder.build(),
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     callback(true, null)

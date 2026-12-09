@@ -127,20 +127,25 @@ export class ApiClient {
   }
 
   listRelationships() {
-    return this.request<{ relationships: Array<TrustedRelationship & { peer: PublicUserSummary }> }>(
-      'GET',
-      '/v1/relationships',
-    );
+    return this.request<{
+      relationships: Array<TrustedRelationship & { online?: boolean; peer: PublicUserSummary }>;
+    }>('GET', '/v1/relationships');
   }
 
   removeRelationship(relationshipId: string) {
     return this.request<{ removed: boolean }>('DELETE', `/v1/relationships/${encodeURIComponent(relationshipId)}`);
   }
 
-  createCall(calleeId: string, callerDeviceId: string, idempotencyKey: string) {
+  createCall(
+    calleeId: string,
+    callerDeviceId: string,
+    idempotencyKey: string,
+    callType: 'audio' | 'video' | 'remote_assist' = 'audio',
+  ) {
     return this.request<{ call: CallRecord; iceServers: TurnIceServerConfig[] }>('POST', '/v1/calls', {
       calleeId,
       callerDeviceId,
+      callType,
       idempotencyKey,
     });
   }

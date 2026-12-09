@@ -5,15 +5,21 @@ export interface AppTheme {
     surface: string;
     surfaceVariant: string;
     primary: string;
+    primarySoft: string;
     onPrimary: string;
     secondary: string;
+    secondarySoft: string;
     error: string;
+    errorSoft: string;
     onError: string;
     warning: string;
+    warningSoft: string;
     success: string;
+    successSoft: string;
     text: string;
     textSecondary: string;
     border: string;
+    shadow: string;
   };
   spacing: {
     xs: number;
@@ -33,41 +39,53 @@ export interface AppTheme {
 export const LightTheme: AppTheme = {
   isDark: false,
   colors: {
-    background: '#F7F9FC',
+    background: '#F3F6FB',
     surface: '#FFFFFF',
-    surfaceVariant: '#E9EEF6',
-    primary: '#1A56DB',
+    surfaceVariant: '#E8EEF7',
+    primary: '#2563EB',
+    primarySoft: '#DBEAFE',
     onPrimary: '#FFFFFF',
-    secondary: '#0F766E',
+    secondary: '#0D9488',
+    secondarySoft: '#CCFBF1',
     error: '#DC2626',
+    errorSoft: '#FEE2E2',
     onError: '#FFFFFF',
     warning: '#D97706',
-    success: '#15803D',
-    text: '#111827',
-    textSecondary: '#4B5563',
-    border: '#D1D5DB',
+    warningSoft: '#FEF3C7',
+    success: '#16A34A',
+    successSoft: '#DCFCE7',
+    text: '#0F172A',
+    textSecondary: '#475569',
+    border: '#E2E8F0',
+    shadow: '#0F172A',
   },
   spacing: { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 },
-  radius: { sm: 8, md: 12, lg: 16, full: 999 },
+  radius: { sm: 10, md: 16, lg: 22, full: 999 },
 };
 
 export const DarkTheme: AppTheme = {
   isDark: true,
   colors: {
-    background: '#0F172A',
-    surface: '#1E293B',
-    surfaceVariant: '#334155',
+    background: '#0B1120',
+    surface: '#151F32',
+    surfaceVariant: '#1E293B',
     primary: '#60A5FA',
-    onPrimary: '#0F172A',
+    primarySoft: '#1E3A5F',
+    onPrimary: '#0B1120',
     secondary: '#2DD4BF',
+    secondarySoft: '#134E4A',
     error: '#F87171',
-    onError: '#111827',
+    errorSoft: '#450A0A',
+    onError: '#0B1120',
     warning: '#FBBF24',
+    warningSoft: '#451A03',
     success: '#4ADE80',
+    successSoft: '#052E16',
     text: '#F8FAFC',
-    textSecondary: '#CBD5E1',
-    border: '#475569',
+    textSecondary: '#94A3B8',
+    border: '#273549',
+    shadow: '#000000',
   },
   spacing: { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 },
-  radius: { sm: 8, md: 12, lg: 16, full: 999 },
+  radius: { sm: 10, md: 16, lg: 22, full: 999 },
 };

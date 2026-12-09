@@ -11,7 +11,7 @@ import type {
   UserProfile,
 } from '@remote-assist/shared-types';
 import type { AudioRoute } from '../native/NativeModules';
-import type { MediaTelemetry, VideoQualityTier } from '../services/WebRTCManager';
+import type { MediaTelemetry, RemoteVideoKind, VideoQualityTier } from '../services/WebRTCManager';
 
 export interface AppState {
   isDarkTheme: boolean;
@@ -19,26 +19,32 @@ export interface AppState {
 
   // Auth & Device
   authReady: boolean;
+  serverConnected: boolean;
   user: UserProfile | null;
   deviceId: string | null;
   capabilities: DeviceCapabilitySnapshot | null;
   devices: DeviceRecord[];
   setAuthReady: (ready: boolean) => void;
+  setServerConnected: (connected: boolean) => void;
   setUser: (user: UserProfile | null) => void;
   setDeviceId: (id: string) => void;
   setCapabilities: (cap: DeviceCapabilitySnapshot) => void;
   setDevices: (devices: DeviceRecord[]) => void;
 
   // Contacts & Pairing
-  relationships: Array<TrustedRelationship & { peer: PublicUserSummary }>;
+  relationships: Array<TrustedRelationship & { online?: boolean; peer: PublicUserSummary }>;
   incomingInvitations: PairingInvitationSummary[];
-  setRelationships: (rels: Array<TrustedRelationship & { peer: PublicUserSummary }>) => void;
+  setRelationships: (rels: Array<TrustedRelationship & { online?: boolean; peer: PublicUserSummary }>) => void;
+  setPeerOnline: (userId: string, online: boolean) => void;
   setIncomingInvitations: (invs: PairingInvitationSummary[]) => void;
 
-  // Active Call
+  // Active Call & Video
   activeCall: CallRecord | null;
   incomingCallCallerName: string | null;
   isMuted: boolean;
+  isCameraOn: boolean;
+  remoteVideoKind: RemoteVideoKind;
+  remoteScreenSize: { width: number; height: number } | null;
   audioRoute: AudioRoute;
   availableAudioRoutes: AudioRoute[];
   connectionState: string;
@@ -46,6 +52,8 @@ export interface AppState {
   qualityTier: VideoQualityTier;
   setActiveCall: (call: CallRecord | null, callerName?: string | null) => void;
   setMuted: (muted: boolean) => void;
+  setCameraOn: (on: boolean) => void;
+  setRemoteVideoMeta: (kind: RemoteVideoKind, size?: { width: number; height: number } | null) => void;
   setAudioRoute: (route: AudioRoute) => void;
   setAvailableAudioRoutes: (routes: AudioRoute[]) => void;
   setConnectionState: (state: string) => void;
@@ -67,11 +75,13 @@ export const useAppStore = create<AppState>((set) => ({
   toggleTheme: () => set((s) => ({ isDarkTheme: !s.isDarkTheme })),
 
   authReady: false,
+  serverConnected: false,
   user: null,
   deviceId: null,
   capabilities: null,
   devices: [],
   setAuthReady: (authReady) => set({ authReady }),
+  setServerConnected: (serverConnected) => set({ serverConnected }),
   setUser: (user) => set({ user }),
   setDeviceId: (deviceId) => set({ deviceId }),
   setCapabilities: (capabilities) => set({ capabilities }),
@@ -80,11 +90,18 @@ export const useAppStore = create<AppState>((set) => ({
   relationships: [],
   incomingInvitations: [],
   setRelationships: (relationships) => set({ relationships }),
+  setPeerOnline: (userId, online) =>
+    set((s) => ({
+      relationships: s.relationships.map((r) => (r.peer.userId === userId ? { ...r, online } : r)),
+    })),
   setIncomingInvitations: (incomingInvitations) => set({ incomingInvitations }),
 
   activeCall: null,
   incomingCallCallerName: null,
   isMuted: false,
+  isCameraOn: false,
+  remoteVideoKind: 'none',
+  remoteScreenSize: null,
   audioRoute: 'earpiece',
   availableAudioRoutes: ['earpiece', 'speaker'],
   connectionState: 'idle',
@@ -93,6 +110,12 @@ export const useAppStore = create<AppState>((set) => ({
   setActiveCall: (activeCall, callerName = null) =>
     set({ activeCall, incomingCallCallerName: callerName }),
   setMuted: (isMuted) => set({ isMuted }),
+  setCameraOn: (isCameraOn) => set({ isCameraOn }),
+  setRemoteVideoMeta: (remoteVideoKind, remoteScreenSize = null) =>
+    set((s) => ({
+      remoteVideoKind,
+      remoteScreenSize: remoteScreenSize ?? s.remoteScreenSize,
+    })),
   setAudioRoute: (audioRoute) => set({ audioRoute }),
   setAvailableAudioRoutes: (availableAudioRoutes) => set({ availableAudioRoutes }),
   setConnectionState: (connectionState) => set({ connectionState }),

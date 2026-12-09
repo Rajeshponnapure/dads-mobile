@@ -249,6 +249,7 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: RouteDep
         const peer = await store.getUser(peerId);
         return {
           ...rel,
+          online: signaling.isUserOnline(peerId),
           peer: peer
             ? { userId: peer.userId, displayName: peer.displayName, publicHandle: peer.publicHandle }
             : { userId: peerId, displayName: 'Unknown', publicHandle: 'unknown' },

@@ -23,7 +23,15 @@ export async function requestMicrophonePermission(): Promise<PermissionOutcome> 
   return requestSingle(
     PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
     'Microphone Permission Needed',
-    'Dad\'s Mobile needs microphone access only when you place or answer an internet voice call.',
+    "Dad's Mobile needs microphone access only when you place or answer an internet voice or video call.",
+  );
+}
+
+export async function requestCameraPermission(): Promise<PermissionOutcome> {
+  return requestSingle(
+    PermissionsAndroid.PERMISSIONS.CAMERA,
+    'Camera Permission Needed',
+    "Dad's Mobile needs camera access only when you turn on video during a video call.",
   );
 }
 

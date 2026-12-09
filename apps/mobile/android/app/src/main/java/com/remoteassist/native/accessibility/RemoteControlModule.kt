@@ -125,10 +125,15 @@ class RemoteControlModule(private val reactContext: ReactApplicationContext) :
         val endX = if (endMap != null && endMap.hasKey("x")) endMap.getDouble("x") else null
         val endY = if (endMap != null && endMap.hasKey("y")) endMap.getDouble("y") else null
         val durationMs = if (command.hasKey("durationMs")) command.getDouble("durationMs").toLong() else 250L
+        val scaleDirection = if (command.hasKey("scaleDirection") && !command.isNull("scaleDirection")) {
+            command.getString("scaleDirection")
+        } else {
+            null
+        }
 
         lastSeq = seq
 
-        service.executeGesture(type, startX, startY, endX, endY, durationMs) { ok, err ->
+        service.executeGesture(type, startX, startY, endX, endY, durationMs, scaleDirection) { ok, err ->
             if (ok) {
                 promise.resolve(true)
             } else {

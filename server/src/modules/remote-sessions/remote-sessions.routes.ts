@@ -148,6 +148,7 @@ export async function registerRemoteSessionRoutes(
     }
 
     const now = new Date();
+    const targetDev = await store.getDevice(request.targetUserId, request.targetDeviceId);
     const sessionExpiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
     const session: RemoteSessionRecord = {
       sessionId: `sess_${randomUUID()}`,
@@ -156,6 +157,12 @@ export async function registerRemoteSessionRoutes(
       requesterDeviceId: request.requesterDeviceId,
       targetUserId: request.targetUserId,
       targetDeviceId: request.targetDeviceId,
+      ...(targetDev?.capabilityProfile.screenWidthPx
+        ? { targetScreenWidthPx: targetDev.capabilityProfile.screenWidthPx }
+        : {}),
+      ...(targetDev?.capabilityProfile.screenHeightPx
+        ? { targetScreenHeightPx: targetDev.capabilityProfile.screenHeightPx }
+        : {}),
       approvedCapabilities,
       activeCapabilities: [], // L4 MediaProjection / L6 Control consent must still be granted separately!
       status: 'ACTIVE',

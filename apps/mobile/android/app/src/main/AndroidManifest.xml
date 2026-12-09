@@ -3,11 +3,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -36,6 +39,28 @@
             </intent-filter>
         </activity>
 
+        <!-- Native WhatsApp/Telegram-style full-screen incoming call Activity -->
+        <activity
+            android:name="com.remoteassist.native.calls.IncomingCallActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/AppTheme" />
+
+        <receiver
+            android:name="com.remoteassist.native.calls.IncomingCallActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name="com.remoteassist.native.calls.CallMessagingService"
+            android:exported="false">
+            <intent-filter android:priority="1000">
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- react-native-webrtc MediaProjection foreground service (Android 14+ compliant) -->
         <service
             android:name="com.oney.WebRTCModule.MediaProjectionService"
@@ -45,7 +70,7 @@
         <!-- Persistent session indicator foreground service with one-tap Stop controls -->
         <service
             android:name=".native.foreground.SessionForegroundService"
-            android:foregroundServiceType="microphone|mediaProjection"
+            android:foregroundServiceType="microphone|camera|mediaProjection"
             android:exported="false" />
 
         <!-- Optional, user-enabled AccessibilityService using public dispatchGesture() API only -->

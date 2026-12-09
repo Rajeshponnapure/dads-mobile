@@ -19,7 +19,7 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
       return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
     }
     const callerId = req.authUser!.uid;
-    const { calleeId, callerDeviceId, idempotencyKey } = parsed.data;
+    const { calleeId, callerDeviceId, callType, idempotencyKey } = parsed.data;
 
     if (callerId === calleeId) {
       return reply.code(400).send({ error: 'INVALID_TARGET', message: 'Cannot call yourself' });
@@ -52,6 +52,7 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     if (calleeActive.length > 0) {
       const busyCall: CallRecord = {
         callId: `call_${randomUUID()}`,
+        callType,
         callerId,
         calleeId,
         callerDeviceId,
@@ -71,6 +72,7 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     const now = new Date().toISOString();
     const call: CallRecord = {
       callId: `call_${randomUUID()}`,
+      callType,
       callerId,
       calleeId,
       callerDeviceId,
@@ -89,7 +91,7 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
       actorId: callerId,
       deviceId: callerDeviceId,
       eventType: 'CALL_INITIATED',
-      metadata: { callId: call.callId, calleeId },
+      metadata: { callId: call.callId, calleeId, callType },
     });
 
     const caller = await store.getUser(callerId);
@@ -107,6 +109,7 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
       await notifications.sendToTokens(pushTokens, {
         type: 'INCOMING_CALL',
         callId: call.callId,
+        callType,
         callerId,
         callerDisplayName: caller?.displayName ?? 'Caller',
         expiresAt: new Date(Date.now() + 45_000).toISOString(),
@@ -239,6 +242,19 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
 
     const peerId = call.callerId === uid ? call.calleeId : call.callerId;
     signaling.emitToUser(peerId, 'call:end', { call: updated });
+
+    // If caller cancelled while ringing, also send FCM CALL_CANCELLED so native ringtone stops
+    if (call.state === 'RINGING' && uid === call.callerId) {
+      const calleeDevices = await store.listUserDevices(call.calleeId);
+      const pushTokens = calleeDevices
+        .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+        .map((d) => d.pushToken as string);
+      if (pushTokens.length > 0) {
+        await notifications
+          .sendToTokens(pushTokens, { type: 'CALL_CANCELLED', callId: call.callId })
+          .catch(() => undefined);
+      }
+    }
 
     return { call: updated };
   });

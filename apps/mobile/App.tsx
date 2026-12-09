@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import auth from '@react-native-firebase/auth';
 import messaging from '@react-native-firebase/messaging';
 import type { MediaStream } from 'react-native-webrtc';
 import type {
   CallRecord,
+  CallType,
+  ControlCommand,
   RemoteAccessRequest,
   RemoteCapability,
   RemoteSessionRecord,
@@ -15,32 +17,75 @@ import { APP_CONFIG } from './src/config/appConfig';
 import { AppNavigator, type RouteName } from './src/navigation/AppNavigator';
 import { ApiClient } from './src/services/ApiClient';
 import { SignalingClient } from './src/services/SignalingClient';
-import { WebRTCManager } from './src/services/WebRTCManager';
+import { WebRTCManager, type RemoteVideoKind } from './src/services/WebRTCManager';
 import { getOrCreateDeviceId } from './src/services/SecureStorage';
 import {
   addAccessibilityStatusListener,
+  addIncomingCallActionListener,
   addNotificationActionListener,
   AudioRoutingBridge,
   DeviceCapabilitiesBridge,
+  IncomingCallBridge,
   RemoteControlBridge,
   ScreenShareControlBridge,
   type AudioRoute,
 } from './src/native/NativeModules';
 import {
   requestBluetoothPermission,
+  requestCameraPermission,
   requestMicrophonePermission,
   requestNotificationPermission,
 } from './src/services/RuntimePermissions';
 import { useAppStore } from './src/state/useAppStore';
 
 export default function App() {
-  const [route, setRoute] = useState<RouteName>('Splash');
+  const [navStack, setNavStack] = useState<RouteName[]>(['Splash']);
+  const route = navStack[navStack.length - 1] ?? 'Splash';
+
+  const navigate = useCallback((next: RouteName) => {
+    setNavStack((prev) => {
+      if (next === 'Home' || next === 'Auth' || next === 'Onboarding') {
+        return [next];
+      }
+      if (prev[prev.length - 1] === next) return prev;
+      return [...prev, next];
+    });
+  }, []);
+
+  const goBack = useCallback((): boolean => {
+    let handled = false;
+    setNavStack((prev) => {
+      const current = prev[prev.length - 1];
+      if (current === 'RemoteViewer') {
+        handled = true;
+        return prev.length > 1 ? prev.slice(0, -1) : ['Call'];
+      }
+      if (current === 'Call') {
+        handled = true;
+        return ['Home'];
+      }
+      if (prev.length > 1) {
+        handled = true;
+        return prev.slice(0, -1);
+      }
+      if (current && current !== 'Home' && !['Splash', 'Onboarding', 'Disclosures', 'Auth'].includes(current)) {
+        handled = true;
+        return ['Home'];
+      }
+      return prev;
+    });
+    return handled;
+  }, []);
+
+  const [localCameraStream, setLocalCameraStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const iceServersRef = useRef<TurnIceServerConfig[]>([]);
   const actionsRef = useRef<{
-    stopScreenShare: () => void;
-    disableRemoteControl: () => void;
-    endCall: () => void;
+    acceptCall: (callIdOverride?: string, callTypeOverride?: CallType) => Promise<void>;
+    rejectCall: (callIdOverride?: string) => Promise<void>;
+    stopScreenShare: () => Promise<void>;
+    disableRemoteControl: () => Promise<void>;
+    endCall: () => Promise<void>;
   } | null>(null);
 
   const signaling = useMemo(() => new SignalingClient(), []);
@@ -62,6 +107,7 @@ export default function App() {
     () =>
       new WebRTCManager(signaling, {
         onConnectionStateChange: (s) => useAppStore.getState().setConnectionState(s),
+        onLocalCameraStream: (stream) => setLocalCameraStream(stream),
         onRemoteStream: (stream) => setRemoteStream(stream),
         onScreenShareEndedBySystem: () => {
           const session = useAppStore.getState().activeSession;
@@ -124,7 +170,7 @@ export default function App() {
     if (ringing && !useAppStore.getState().activeCall) {
       const peer = relsRes.relationships.find((r) => r.peer.userId === ringing.callerId)?.peer;
       useAppStore.getState().setActiveCall(ringing, peer?.displayName ?? 'Trusted Contact');
-      setRoute('Call');
+      navigate('Call');
     }
 
     await api.registerDevice({
@@ -133,16 +179,32 @@ export default function App() {
       pushToken,
       capabilityProfile: cap,
     });
-  }, [api, refreshCapabilities]);
+  }, [api, navigate, refreshCapabilities]);
+
+  const handleNativePendingCallAction = useCallback(async () => {
+    const pending = await IncomingCallBridge.consumePendingCallAction().catch(() => null);
+    if (!pending || !pending.callId) return;
+    if (pending.action === 'ACCEPT') {
+      await actionsRef.current?.acceptCall(pending.callId, pending.callType);
+      navigate('Call');
+    } else if (pending.action === 'REJECT') {
+      await actionsRef.current?.rejectCall(pending.callId);
+    }
+  }, [navigate]);
 
   useEffect(() => {
     const unsubAuth = auth().onAuthStateChanged(async (firebaseUser) => {
       if (!firebaseUser) {
         signaling.disconnect();
+        useAppStore.getState().setServerConnected(false);
         await webrtc.cleanupAll();
+        await IncomingCallBridge.stopRinging().catch(() => undefined);
         useAppStore.getState().setUser(null);
         useAppStore.getState().setAuthReady(true);
-        setRoute((prev) => (prev === 'Splash' ? 'Onboarding' : 'Auth'));
+        setNavStack((prev) => {
+          const cur = prev[prev.length - 1];
+          return cur === 'Splash' ? ['Onboarding'] : ['Auth'];
+        });
         return;
       }
 
@@ -151,28 +213,48 @@ export default function App() {
       useAppStore.getState().setDeviceId(devId);
 
       signaling.connect(APP_CONFIG.signalingUrl, token, devId, {
+        onConnect: () => useAppStore.getState().setServerConnected(true),
+        onDisconnect: () => useAppStore.getState().setServerConnected(false),
+        onPresenceUpdate: (p) => {
+          const payload = p as { userId: string; online: boolean };
+          useAppStore.getState().setPeerOnline(payload.userId, payload.online);
+        },
         onCallInvite: (p) => {
           const payload = p as { call: CallRecord; callerDisplayName: string };
           useAppStore.getState().setActiveCall(payload.call, payload.callerDisplayName);
-          setRoute('Call');
+          IncomingCallBridge.startRinging(
+            payload.call.callId,
+            payload.callerDisplayName,
+            payload.call.callType ?? 'audio',
+          ).catch(() => undefined);
+          navigate('Call');
         },
         onCallAccept: async (p) => {
           const payload = p as { call: CallRecord };
           useAppStore.getState().setActiveCall(payload.call);
-          await webrtc.initPeerConnection(payload.call.callId, iceServersRef.current);
+          const withVideo = payload.call.callType === 'video';
+          useAppStore.getState().setCameraOn(withVideo);
+          await webrtc.initPeerConnection(payload.call.callId, iceServersRef.current, withVideo);
           await webrtc.createAndSendOffer(payload.call.callId);
           syncForegroundNotification();
         },
         onCallReject: async () => {
+          await IncomingCallBridge.stopRinging().catch(() => undefined);
           useAppStore.getState().setActiveCall(null);
+          useAppStore.getState().setCameraOn(false);
           await webrtc.cleanupAll();
           syncForegroundNotification();
+          navigate('Home');
         },
         onCallEnd: async () => {
+          await IncomingCallBridge.stopRinging().catch(() => undefined);
           useAppStore.getState().setActiveCall(null);
           useAppStore.getState().setActiveSession(null);
+          useAppStore.getState().setCameraOn(false);
+          useAppStore.getState().setRemoteVideoMeta('none', null);
           await webrtc.cleanupAll();
           syncForegroundNotification();
+          navigate('Home');
         },
         onRtcOffer: async (p) => {
           const payload = p as { callId: string; sdp: string };
@@ -186,15 +268,28 @@ export default function App() {
           const payload = p as { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null };
           await webrtc.handleRemoteIceCandidate(payload.candidate, payload.sdpMid, payload.sdpMLineIndex);
         },
+        onRtcMediaMeta: (p) => {
+          const payload = p as {
+            videoKind: RemoteVideoKind;
+            screenWidthPx?: number;
+            screenHeightPx?: number;
+          };
+          const size =
+            payload.screenWidthPx && payload.screenHeightPx
+              ? { width: payload.screenWidthPx, height: payload.screenHeightPx }
+              : null;
+          useAppStore.getState().setRemoteVideoMeta(payload.videoKind, size);
+        },
         onRemoteRequest: (p) => {
           const payload = p as { request: RemoteAccessRequest };
           useAppStore.getState().setPendingRemoteRequest(payload.request);
-          setRoute('Call');
+          navigate('Call');
         },
         onRemoteDecision: (p) => {
           const payload = p as { decision: 'APPROVE' | 'REJECT'; session?: RemoteSessionRecord };
           if (payload.decision === 'APPROVE' && payload.session) {
             useAppStore.getState().setActiveSession(payload.session);
+            navigate('RemoteViewer');
           } else {
             Alert.alert('Request Declined', 'The other user declined your remote assistance request.');
           }
@@ -206,6 +301,9 @@ export default function App() {
             useAppStore.getState().setActiveSession({ ...cur, activeCapabilities: payload.activeCapabilities });
             if (payload.capability === 'remote_control') {
               webrtc.openControlDataChannel(cur.sessionId);
+            }
+            if (payload.capability === 'screen_share') {
+              navigate('RemoteViewer');
             }
           }
         },
@@ -221,14 +319,17 @@ export default function App() {
         },
         onSessionStop: async () => {
           useAppStore.getState().setActiveSession(null);
+          useAppStore.getState().setRemoteVideoMeta('none', null);
           await webrtc.stopScreenShare();
           syncForegroundNotification();
+          navigate('Call');
         },
       });
 
-      refreshAll().catch(() => undefined);
+      await refreshAll().catch(() => undefined);
       useAppStore.getState().setAuthReady(true);
-      setRoute('Home');
+      navigate('Home');
+      handleNativePendingCallAction().catch(() => undefined);
     });
 
     const subNotif = addNotificationActionListener((action) => {
@@ -244,19 +345,38 @@ export default function App() {
       }
     });
 
+    const subNativeCall = addIncomingCallActionListener((evt) => {
+      if (evt.action === 'ACCEPT') {
+        actionsRef.current?.acceptCall(evt.callId, evt.callType).then(() => navigate('Call'));
+      } else if (evt.action === 'REJECT') {
+        actionsRef.current?.rejectCall(evt.callId);
+      }
+    });
+
     const unsubFcm = messaging().onMessage(async (msg) => {
       if (msg.data?.type === 'INCOMING_CALL') {
         refreshAll().catch(() => undefined);
+      } else if (msg.data?.type === 'CALL_CANCELLED') {
+        await IncomingCallBridge.stopRinging().catch(() => undefined);
+      }
+    });
+
+    const subAppState = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && auth().currentUser) {
+        refreshAll().catch(() => undefined);
+        handleNativePendingCallAction().catch(() => undefined);
       }
     });
 
     return () => {
       unsubAuth();
       unsubFcm();
+      subAppState.remove();
       subNotif.remove();
       subA11y.remove();
+      subNativeCall.remove();
     };
-  }, [refreshAll, signaling, syncForegroundNotification, webrtc]);
+  }, [handleNativePendingCallAction, navigate, refreshAll, signaling, syncForegroundNotification, webrtc]);
 
   const actions = useMemo(
     () => ({
@@ -264,62 +384,115 @@ export default function App() {
       refreshCapabilities: async () => {
         await refreshCapabilities();
       },
-      startCall: async (peerId: string, peerName: string) => {
-        const mic = await requestMicrophonePermission();
-        if (mic !== 'GRANTED') {
-          Alert.alert('Microphone Required', 'Microphone permission is needed for voice calls.', [
-            { text: 'Open Settings', onPress: () => DeviceCapabilitiesBridge.openAppDetailsSettings() },
-            { text: 'Cancel', style: 'cancel' },
-          ]);
-          return;
+      startCall: async (peerId: string, peerName: string, callType: CallType) => {
+        try {
+          const mic = await requestMicrophonePermission();
+          if (mic !== 'GRANTED') {
+            Alert.alert('Microphone Required', 'Microphone permission is needed for calls.', [
+              { text: 'Open Settings', onPress: () => DeviceCapabilitiesBridge.openAppDetailsSettings() },
+              { text: 'Cancel', style: 'cancel' },
+            ]);
+            return;
+          }
+          if (callType === 'video') {
+            const cam = await requestCameraPermission();
+            if (cam !== 'GRANTED') {
+              Alert.alert('Camera Required', 'Camera permission is needed for video calls.', [
+                { text: 'Open Settings', onPress: () => DeviceCapabilitiesBridge.openAppDetailsSettings() },
+                { text: 'Cancel', style: 'cancel' },
+              ]);
+              return;
+            }
+          }
+          await requestNotificationPermission();
+          const devId = await getOrCreateDeviceId();
+          const res = await api.createCall(peerId, devId, `call_${Date.now()}`, callType);
+          iceServersRef.current = res.iceServers;
+          useAppStore.getState().setActiveCall(res.call, peerName);
+          navigate('Call');
+        } catch (e) {
+          Alert.alert('Call Failed', e instanceof Error ? e.message : 'Could not start call');
         }
-        await requestNotificationPermission();
-        const devId = await getOrCreateDeviceId();
-        const res = await api.createCall(peerId, devId, `call_${Date.now()}`);
-        iceServersRef.current = res.iceServers;
-        useAppStore.getState().setActiveCall(res.call, peerName);
-        setRoute('Call');
       },
-      acceptCall: async () => {
-        const call = useAppStore.getState().activeCall;
-        const devId = await getOrCreateDeviceId();
-        if (!call) return;
-        const mic = await requestMicrophonePermission();
-        if (mic !== 'GRANTED') {
-          Alert.alert('Microphone Required', 'Allow microphone access to answer voice calls.');
-          return;
+      acceptCall: async (callIdOverride?: string, callTypeOverride?: CallType) => {
+        try {
+          await IncomingCallBridge.stopRinging().catch(() => undefined);
+          const call = useAppStore.getState().activeCall;
+          const targetCallId = callIdOverride ?? call?.callId;
+          const callType = callTypeOverride ?? call?.callType ?? 'audio';
+          const devId = await getOrCreateDeviceId();
+          if (!targetCallId) return;
+          const mic = await requestMicrophonePermission();
+          if (mic !== 'GRANTED') {
+            Alert.alert('Microphone Required', 'Allow microphone access to answer calls.');
+            return;
+          }
+          let withVideo = callType === 'video';
+          if (withVideo) {
+            const cam = await requestCameraPermission();
+            if (cam !== 'GRANTED') {
+              withVideo = false;
+            }
+          }
+          const res = await api.respondCall(targetCallId, 'ACCEPT', devId, `acc_${Date.now()}`);
+          iceServersRef.current = res.iceServers;
+          useAppStore.getState().setActiveCall(res.call, useAppStore.getState().incomingCallCallerName);
+          useAppStore.getState().setCameraOn(withVideo);
+          await webrtc.initPeerConnection(res.call.callId, res.iceServers, withVideo);
+          const routes = await AudioRoutingBridge.getAvailableRoutes();
+          useAppStore.getState().setAvailableAudioRoutes(routes);
+          syncForegroundNotification();
+        } catch (e) {
+          Alert.alert('Accept Failed', e instanceof Error ? e.message : 'Could not accept call');
         }
-        const res = await api.respondCall(call.callId, 'ACCEPT', devId, `acc_${Date.now()}`);
-        iceServersRef.current = res.iceServers;
-        useAppStore.getState().setActiveCall(res.call);
-        await webrtc.initPeerConnection(res.call.callId, res.iceServers);
-        const routes = await AudioRoutingBridge.getAvailableRoutes();
-        useAppStore.getState().setAvailableAudioRoutes(routes);
-        syncForegroundNotification();
       },
-      rejectCall: async () => {
-        const call = useAppStore.getState().activeCall;
-        const devId = await getOrCreateDeviceId();
-        if (!call) return;
-        await api.respondCall(call.callId, 'REJECT', devId, `rej_${Date.now()}`);
-        useAppStore.getState().setActiveCall(null);
-        setRoute('Home');
+      rejectCall: async (callIdOverride?: string) => {
+        try {
+          await IncomingCallBridge.stopRinging().catch(() => undefined);
+          const call = useAppStore.getState().activeCall;
+          const targetCallId = callIdOverride ?? call?.callId;
+          const devId = await getOrCreateDeviceId();
+          if (!targetCallId) return;
+          await api.respondCall(targetCallId, 'REJECT', devId, `rej_${Date.now()}`);
+          useAppStore.getState().setActiveCall(null);
+          navigate('Home');
+        } catch (e) {
+          Alert.alert('Error', e instanceof Error ? e.message : 'Could not reject call');
+        }
       },
       endCall: async () => {
+        await IncomingCallBridge.stopRinging().catch(() => undefined);
         const call = useAppStore.getState().activeCall;
         if (call) {
           await api.endCall(call.callId, 'USER_ENDED', `end_${Date.now()}`).catch(() => undefined);
         }
         useAppStore.getState().setActiveCall(null);
         useAppStore.getState().setActiveSession(null);
+        useAppStore.getState().setCameraOn(false);
+        useAppStore.getState().setRemoteVideoMeta('none', null);
         await webrtc.cleanupAll();
         syncForegroundNotification();
-        setRoute('Home');
+        navigate('Home');
       },
       toggleMute: () => {
         const next = !useAppStore.getState().isMuted;
         webrtc.setMuted(next);
         useAppStore.getState().setMuted(next);
+      },
+      toggleCamera: async () => {
+        const current = useAppStore.getState().isCameraOn;
+        if (!current) {
+          const cam = await requestCameraPermission();
+          if (cam !== 'GRANTED') {
+            Alert.alert('Camera Permission Required', 'Allow camera access to share video.');
+            return;
+          }
+        }
+        const active = await webrtc.toggleCamera(!current);
+        useAppStore.getState().setCameraOn(active);
+      },
+      switchCamera: () => {
+        webrtc.switchCamera();
       },
       selectAudioRoute: async (r: AudioRoute) => {
         if (r === 'bluetooth') {
@@ -329,59 +502,83 @@ export default function App() {
         useAppStore.getState().setAudioRoute(r);
       },
       requestAssistance: async (caps: RemoteCapability[]) => {
-        const call = useAppStore.getState().activeCall;
-        const devId = await getOrCreateDeviceId();
-        const me = useAppStore.getState().user;
-        if (!call || !me) return;
-        const peerId = call.callerId === me.userId ? call.calleeId : call.callerId;
-        const targetDev = call.callerId === me.userId ? call.calleeDeviceId : call.callerDeviceId;
-        if (!targetDev) return;
-        await api.createRemoteRequest({
-          callId: call.callId,
-          requesterDeviceId: devId,
-          targetUserId: peerId,
-          targetDeviceId: targetDev,
-          requestedCapabilities: caps,
-          idempotencyKey: `rreq_${Date.now()}`,
-        });
-        Alert.alert('Request Sent', 'Waiting for the other user to approve.');
+        try {
+          const call = useAppStore.getState().activeCall;
+          const devId = await getOrCreateDeviceId();
+          const me = useAppStore.getState().user;
+          if (!call || !me) return;
+          const peerId = call.callerId === me.userId ? call.calleeId : call.callerId;
+          const targetDev = call.callerId === me.userId ? call.calleeDeviceId : call.callerDeviceId;
+          if (!targetDev) {
+            Alert.alert('Waiting for Peer', 'The other device is still connecting.');
+            return;
+          }
+          await api.createRemoteRequest({
+            callId: call.callId,
+            requesterDeviceId: devId,
+            targetUserId: peerId,
+            targetDeviceId: targetDev,
+            requestedCapabilities: caps,
+            idempotencyKey: `rreq_${Date.now()}`,
+          });
+          Alert.alert('Request Sent', 'Waiting for the other user to approve.');
+        } catch (e) {
+          Alert.alert('Request Failed', e instanceof Error ? e.message : 'Could not send request');
+        }
       },
       approveAssistance: async (caps: RemoteCapability[]) => {
-        const req = useAppStore.getState().pendingRemoteRequest;
-        const devId = await getOrCreateDeviceId();
-        if (!req) return;
-        const res = await api.respondRemoteRequest(req.requestId, {
-          decision: 'APPROVE',
-          targetDeviceId: devId,
-          approvedCapabilities: caps,
-          nonce: req.nonce,
-        });
-        useAppStore.getState().setPendingRemoteRequest(null);
-        if (res.session) useAppStore.getState().setActiveSession(res.session);
+        try {
+          const req = useAppStore.getState().pendingRemoteRequest;
+          const devId = await getOrCreateDeviceId();
+          if (!req) return;
+          const res = await api.respondRemoteRequest(req.requestId, {
+            decision: 'APPROVE',
+            targetDeviceId: devId,
+            approvedCapabilities: caps,
+            nonce: req.nonce,
+          });
+          useAppStore.getState().setPendingRemoteRequest(null);
+          if (res.session) {
+            useAppStore.getState().setActiveSession(res.session);
+            navigate('RemoteViewer');
+          }
+        } catch (e) {
+          Alert.alert('Approval Failed', e instanceof Error ? e.message : 'Could not approve request');
+        }
       },
       rejectAssistance: async () => {
-        const req = useAppStore.getState().pendingRemoteRequest;
-        const devId = await getOrCreateDeviceId();
-        if (!req) return;
-        await api.respondRemoteRequest(req.requestId, {
-          decision: 'REJECT',
-          targetDeviceId: devId,
-          approvedCapabilities: [],
-          nonce: req.nonce,
-        });
-        useAppStore.getState().setPendingRemoteRequest(null);
+        try {
+          const req = useAppStore.getState().pendingRemoteRequest;
+          const devId = await getOrCreateDeviceId();
+          if (!req) return;
+          await api.respondRemoteRequest(req.requestId, {
+            decision: 'REJECT',
+            targetDeviceId: devId,
+            approvedCapabilities: [],
+            nonce: req.nonce,
+          });
+          useAppStore.getState().setPendingRemoteRequest(null);
+        } catch (e) {
+          Alert.alert('Error', e instanceof Error ? e.message : 'Could not reject request');
+        }
       },
       startScreenShare: async () => {
         const call = useAppStore.getState().activeCall;
         const session = useAppStore.getState().activeSession;
+        const cap = useAppStore.getState().capabilities;
         const devId = await getOrCreateDeviceId();
         if (!call || !session) return;
         try {
-          const started = await webrtc.startScreenShare(call.callId);
+          const started = await webrtc.startScreenShare(
+            call.callId,
+            cap?.screenWidthPx,
+            cap?.screenHeightPx,
+          );
           if (!started) {
             Alert.alert('Screen Sharing Cancelled', 'Permission was not granted.');
             return;
           }
+          useAppStore.getState().setCameraOn(false);
           const res = await api.updateSessionConsent(session.sessionId, {
             capability: 'screen_share',
             action: 'GRANT',
@@ -413,19 +610,23 @@ export default function App() {
         syncForegroundNotification();
       },
       enableRemoteControl: async () => {
-        const session = useAppStore.getState().activeSession;
-        const devId = await getOrCreateDeviceId();
-        if (!session) return;
-        await RemoteControlBridge.setSessionControlConsent(session.sessionId, devId, true);
-        webrtc.setReceiverControlConsent(session.sessionId, true);
-        const res = await api.updateSessionConsent(session.sessionId, {
-          capability: 'remote_control',
-          action: 'GRANT',
-          deviceId: devId,
-          nonce: `ctrl_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-        });
-        useAppStore.getState().setActiveSession(res.session);
-        syncForegroundNotification();
+        try {
+          const session = useAppStore.getState().activeSession;
+          const devId = await getOrCreateDeviceId();
+          if (!session) return;
+          await RemoteControlBridge.setSessionControlConsent(session.sessionId, devId, true);
+          webrtc.setReceiverControlConsent(session.sessionId, true);
+          const res = await api.updateSessionConsent(session.sessionId, {
+            capability: 'remote_control',
+            action: 'GRANT',
+            deviceId: devId,
+            nonce: `ctrl_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+          });
+          useAppStore.getState().setActiveSession(res.session);
+          syncForegroundNotification();
+        } catch (e) {
+          Alert.alert('Remote Control Error', e instanceof Error ? e.message : 'Could not enable remote control');
+        }
       },
       disableRemoteControl: async () => {
         const session = useAppStore.getState().activeSession;
@@ -454,20 +655,31 @@ export default function App() {
           await api.stopSession(session.sessionId).catch(() => undefined);
         }
         useAppStore.getState().setActiveSession(null);
+        useAppStore.getState().setRemoteVideoMeta('none', null);
         syncForegroundNotification();
+        navigate('Call');
       },
       sendGesture: (
-        type: 'tap' | 'longPress' | 'swipe',
+        type: ControlCommand['type'],
         start: { x: number; y: number },
         end?: { x: number; y: number },
         durationMs?: number,
+        scaleDirection?: 'in' | 'out',
       ) => {
         const session = useAppStore.getState().activeSession;
         if (!session) return;
-        webrtc.sendControlGesture(session.sessionId, session.targetDeviceId, type, start, end, durationMs);
+        webrtc.sendControlGesture(
+          session.sessionId,
+          session.targetDeviceId,
+          type,
+          start,
+          end,
+          durationMs,
+          scaleDirection,
+        );
       },
     }),
-    [api, refreshAll, refreshCapabilities, syncForegroundNotification, webrtc],
+    [api, navigate, refreshAll, refreshCapabilities, syncForegroundNotification, webrtc],
   );
 
   actionsRef.current = actions;
@@ -476,8 +688,10 @@ export default function App() {
     <SafeAreaProvider>
       <AppNavigator
         route={route}
-        setRoute={setRoute}
+        navigate={navigate}
+        goBack={goBack}
         api={api}
+        localCameraStream={localCameraStream}
         remoteStream={remoteStream}
         actions={actions}
       />

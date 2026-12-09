@@ -145,8 +145,11 @@ export function isValidCallTransition(from: CallState, to: CallState): boolean {
   return ALLOWED_CALL_TRANSITIONS[from].has(to);
 }
 
+export type CallType = 'audio' | 'video' | 'remote_assist';
+
 export interface CallRecord {
   callId: string;
+  callType: CallType;
   callerId: string;
   calleeId: string;
   callerDeviceId: string;
@@ -187,6 +190,8 @@ export interface RemoteSessionRecord {
   requesterDeviceId: string;
   targetUserId: string;
   targetDeviceId: string;
+  targetScreenWidthPx?: number;
+  targetScreenHeightPx?: number;
   approvedCapabilities: RemoteCapability[];
   activeCapabilities: RemoteCapability[];
   status: RemoteSessionStatus;
@@ -211,7 +216,16 @@ export interface ConsentRecord {
   revokedAt: string | null;
 }
 
-export type GestureType = 'tap' | 'longPress' | 'swipe' | 'scroll' | 'drag';
+export type GestureType =
+  | 'tap'
+  | 'doubleTap'
+  | 'longPress'
+  | 'swipe'
+  | 'scroll'
+  | 'drag'
+  | 'pinch'
+  | 'globalBack'
+  | 'globalHome';
 
 export interface NormalizedPoint {
   x: number; // [0..1]
@@ -228,6 +242,7 @@ export interface ControlCommand {
   start: NormalizedPoint;
   end?: NormalizedPoint;
   durationMs?: number;
+  scaleDirection?: 'in' | 'out';
 }
 
 export type AuditEventType =

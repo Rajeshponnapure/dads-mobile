@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import auth from '@react-native-firebase/auth';
-import { AppButton, Card, ScreenContainer, StatusBadge, useTheme } from '../components/UI';
+import { AppButton, Avatar, Card, ScreenContainer, StatusBadge, useTheme } from '../components/UI';
 
 export function SplashScreen() {
   const theme = useTheme();
   return (
-    <ScreenContainer scroll={false} style={{ justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-      <Text style={[styles.title, { color: theme.colors.primary }]}>Dad's Mobile</Text>
-      <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
-        Consent-based Android Voice & Remote Assistance
+    <ScreenContainer scroll={false} style={styles.splashRoot}>
+      <Avatar name="D" size={76} />
+      <Text style={[styles.splashTitle, { color: theme.colors.primary }]}>Dad's Mobile</Text>
+      <Text style={[styles.splashSubtitle, { color: theme.colors.textSecondary }]}>
+        Safe voice calling & consent-based remote help
       </Text>
     </ScreenContainer>
   );
@@ -19,18 +20,36 @@ export function OnboardingScreen({ onContinue }: { onContinue: () => void }) {
   const theme = useTheme();
   return (
     <ScreenContainer>
-      <Card>
+      <View style={styles.heroHeader}>
+        <Avatar name="D" size={64} />
         <Text style={[styles.title, { color: theme.colors.text }]}>Welcome to Dad's Mobile</Text>
-        <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
-          Connect with trusted family or contacts for real-time voice calls and consent-based screen assistance.
+        <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
+          Help family members with their Android phone safely, step by step.
         </Text>
-        <StatusBadge label="Voice, Screen Share & Control are independent" tone="success" />
-        <Text style={[styles.body, { color: theme.colors.text }]}>
-          • Accepting a voice call NEVER shares your screen or enables remote control.{'\n'}
-          • Screen sharing requires your explicit approval and Android system consent every session.{'\n'}
-          • Remote gestures require you to manually enable Accessibility in Settings plus per-session approval.{'\n'}
-          • Protected apps (banking/DRM/FLAG_SECURE) are never bypassed.
-        </Text>
+      </View>
+
+      <Card>
+        <StatusBadge label="Three Independent Safety Layers" tone="success" />
+        <View style={styles.featureList}>
+          <View style={[styles.featureItem, { backgroundColor: theme.colors.surfaceVariant }]}>
+            <Text style={[styles.featureTitle, { color: theme.colors.text }]}>1. Private Voice Calls</Text>
+            <Text style={[styles.featureDesc, { color: theme.colors.textSecondary }]}>
+              Talk with trusted contacts. Answering a call never shares your screen.
+            </Text>
+          </View>
+          <View style={[styles.featureItem, { backgroundColor: theme.colors.surfaceVariant }]}>
+            <Text style={[styles.featureTitle, { color: theme.colors.text }]}>2. Consent-Only Screen View</Text>
+            <Text style={[styles.featureDesc, { color: theme.colors.textSecondary }]}>
+              Requires your in-app approval and Android's system screen-capture prompt every session.
+            </Text>
+          </View>
+          <View style={[styles.featureItem, { backgroundColor: theme.colors.surfaceVariant }]}>
+            <Text style={[styles.featureTitle, { color: theme.colors.text }]}>3. Optional Touch Guidance</Text>
+            <Text style={[styles.featureDesc, { color: theme.colors.textSecondary }]}>
+              Works only if you enable Accessibility in Settings and approve control for that session.
+            </Text>
+          </View>
+        </View>
         <AppButton title="Review Privacy & Continue" onPress={onContinue} />
       </Card>
     </ScreenContainer>
@@ -42,15 +61,28 @@ export function PrivacyDisclosuresScreen({ onAccept }: { onAccept: () => void })
   return (
     <ScreenContainer>
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>Privacy & Permission Disclosures</Text>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>Privacy & Permissions</Text>
         <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
-          We only request permissions when you use a feature:{'\n\n'}
-          • Microphone: Only during active voice calls.{'\n'}
-          • Notifications: For incoming call alerts and active-session indicators.{'\n'}
-          • Screen Capture (MediaProjection): Live transport only; frames are never recorded or stored.{'\n'}
-          • AccessibilityService: Optional; executes only allowlisted gestures when you approve session control. Never reads passwords, keystrokes, or clipboard.
+          We only ask for permissions when you actually use a feature:
         </Text>
-        <AppButton title="I Understand — Continue to Sign In" onPress={onAccept} />
+        <View style={styles.featureList}>
+          <Text style={[styles.disclosureItem, { color: theme.colors.text }]}>
+            • Microphone: Used only while you are in an active voice call.
+          </Text>
+          <Text style={[styles.disclosureItem, { color: theme.colors.text }]}>
+            • Notifications: Alerts you for incoming calls and shows an active session bar.
+          </Text>
+          <Text style={[styles.disclosureItem, { color: theme.colors.text }]}>
+            • Screen Capture: Streams live only while sharing; frames are never recorded or saved.
+          </Text>
+          <Text style={[styles.disclosureItem, { color: theme.colors.text }]}>
+            • AccessibilityService: Optional; performs only tap, swipe, scroll, and drag gestures you approve. Never reads passwords or keystrokes.
+          </Text>
+          <Text style={[styles.disclosureItem, { color: theme.colors.text }]}>
+            • Protected Apps: Banking and DRM apps are blocked by Android and never bypassed.
+          </Text>
+        </View>
+        <AppButton title="I Understand — Continue" onPress={onAccept} />
       </Card>
     </ScreenContainer>
   );
@@ -105,37 +137,70 @@ export function AuthScreen({
 
   return (
     <ScreenContainer>
+      <View style={styles.heroHeader}>
+        <Avatar name="D" size={56} />
+        <Text style={[styles.title, { color: theme.colors.text }]}>Dad's Mobile</Text>
+      </View>
+
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>
-          {mode === 'register' ? 'Create Account' : mode === 'recovery' ? 'Recover Account' : 'Sign In'}
+          {mode === 'register' ? 'Create Account' : mode === 'recovery' ? 'Reset Password' : 'Sign In'}
         </Text>
-        <TextInput
-          placeholder="Email address"
-          placeholderTextColor={theme.colors.textSecondary}
-          autoCapitalize="none"
-          keyboardType="email-address"
-          value={email}
-          onChangeText={setEmail}
-          style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]}
-        />
-        {mode !== 'recovery' && (
+        <View style={styles.fieldGroup}>
+          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Email</Text>
           <TextInput
-            placeholder="Password (min 8 characters)"
+            placeholder="name@example.com"
             placeholderTextColor={theme.colors.textSecondary}
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-            style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            value={email}
+            onChangeText={setEmail}
+            style={[
+              styles.input,
+              {
+                color: theme.colors.text,
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.background,
+              },
+            ]}
           />
+        </View>
+        {mode !== 'recovery' && (
+          <View style={styles.fieldGroup}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>Password</Text>
+            <TextInput
+              placeholder="Minimum 8 characters"
+              placeholderTextColor={theme.colors.textSecondary}
+              secureTextEntry
+              value={password}
+              onChangeText={setPassword}
+              style={[
+                styles.input,
+                {
+                  color: theme.colors.text,
+                  borderColor: theme.colors.border,
+                  backgroundColor: theme.colors.background,
+                },
+              ]}
+            />
+          </View>
         )}
-        {error && <Text style={{ color: theme.colors.error }}>{error}</Text>}
-        {info && <Text style={{ color: theme.colors.success }}>{info}</Text>}
+        {error && (
+          <View style={[styles.feedbackBox, { backgroundColor: theme.colors.errorSoft }]}>
+            <Text style={{ color: theme.colors.error }}>{error}</Text>
+          </View>
+        )}
+        {info && (
+          <View style={[styles.feedbackBox, { backgroundColor: theme.colors.successSoft }]}>
+            <Text style={{ color: theme.colors.success }}>{info}</Text>
+          </View>
+        )}
         <AppButton
-          title={mode === 'register' ? 'Register' : mode === 'recovery' ? 'Send Reset Email' : 'Sign In'}
+          title={mode === 'register' ? 'Create Account' : mode === 'recovery' ? 'Send Reset Email' : 'Sign In'}
           onPress={handleSubmit}
           loading={loading}
         />
-        <View style={{ gap: 8, marginTop: 8 }}>
+        <View style={styles.authLinks}>
           {mode !== 'login' && (
             <AppButton title="Back to Sign In" variant="outline" onPress={() => onSwitchMode('login')} />
           )}
@@ -143,7 +208,7 @@ export function AuthScreen({
             <AppButton title="Create New Account" variant="outline" onPress={() => onSwitchMode('register')} />
           )}
           {mode !== 'recovery' && (
-            <AppButton title="Forgot Password?" variant="outline" onPress={() => onSwitchMode('recovery')} />
+            <AppButton title="Forgot Password?" variant="ghost" onPress={() => onSwitchMode('recovery')} />
           )}
         </View>
       </Card>
@@ -152,15 +217,28 @@ export function AuthScreen({
 }
 
 const styles = StyleSheet.create({
-  title: { fontSize: 26, fontWeight: '800' },
-  subtitle: { fontSize: 15, marginTop: 8, textAlign: 'center' },
-  heading: { fontSize: 20, fontWeight: '700' },
+  splashRoot: { justifyContent: 'center', alignItems: 'center', padding: 24, gap: 12 },
+  splashTitle: { fontSize: 28, fontWeight: '800' },
+  splashSubtitle: { fontSize: 15, textAlign: 'center' },
+  heroHeader: { alignItems: 'center', paddingVertical: 8, gap: 8 },
+  title: { fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  subtitle: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  heading: { fontSize: 20, fontWeight: '800' },
   body: { fontSize: 14, lineHeight: 20 },
+  featureList: { gap: 10 },
+  featureItem: { padding: 12, borderRadius: 12, gap: 4 },
+  featureTitle: { fontSize: 15, fontWeight: '700' },
+  featureDesc: { fontSize: 13, lineHeight: 18 },
+  disclosureItem: { fontSize: 14, lineHeight: 20 },
+  fieldGroup: { gap: 6 },
+  label: { fontSize: 13, fontWeight: '600' },
   input: {
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 15,
   },
+  feedbackBox: { padding: 12, borderRadius: 10 },
+  authLinks: { gap: 8, marginTop: 4 },
 });

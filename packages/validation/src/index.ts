@@ -91,10 +91,13 @@ export const RespondPairingInvitationSchema = z
   })
   .strict();
 
+export const CallTypeSchema = z.enum(['audio', 'video', 'remote_assist']);
+
 export const CreateCallSchema = z
   .object({
     calleeId: idString,
     callerDeviceId: idString,
+    callType: CallTypeSchema.default('audio'),
     idempotencyKey: z.string().min(8).max(128),
   })
   .strict();
@@ -176,10 +179,21 @@ export const ControlCommandSchema = z
     deviceId: idString,
     seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     ts: z.number().int().positive(),
-    type: z.enum(['tap', 'longPress', 'swipe', 'scroll', 'drag']),
+    type: z.enum([
+      'tap',
+      'doubleTap',
+      'longPress',
+      'swipe',
+      'scroll',
+      'drag',
+      'pinch',
+      'globalBack',
+      'globalHome',
+    ]),
     start: NormalizedPointSchema,
     end: NormalizedPointSchema.optional(),
     durationMs: z.number().int().min(10).max(5000).optional(),
+    scaleDirection: z.enum(['in', 'out']).optional(),
   })
   .strict()
   .refine(
@@ -187,10 +201,22 @@ export const ControlCommandSchema = z
       if (cmd.type === 'swipe' || cmd.type === 'scroll' || cmd.type === 'drag') {
         return cmd.end !== undefined;
       }
+      if (cmd.type === 'pinch') {
+        return cmd.scaleDirection !== undefined;
+      }
       return true;
     },
-    { message: 'end coordinates required for swipe, scroll, and drag' },
+    { message: 'Missing required end coordinates or scaleDirection for gesture' },
   );
+
+export const SignalingMediaMetaSchema = z
+  .object({
+    callId: idString,
+    videoKind: z.enum(['camera', 'screen', 'none']),
+    screenWidthPx: z.number().int().min(200).max(10000).optional(),
+    screenHeightPx: z.number().int().min(200).max(10000).optional(),
+  })
+  .strict();
 
 export const SignalingSdpSchema = z
   .object({
