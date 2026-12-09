@@ -1,5 +1,5 @@
 export const APP_CONFIG = {
-  // Override via build-time or env config for staging/production
-  apiBaseUrl: 'https://api.your-domain.example',
-  signalingUrl: 'wss://api.your-domain.example',
+  // Deployed Render backend URL for Dad's Mobile
+  apiBaseUrl: 'https://dads-mobile.onrender.com',
+  signalingUrl: 'wss://dads-mobile.onrender.com',
 };

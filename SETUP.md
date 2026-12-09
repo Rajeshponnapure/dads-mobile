@@ -144,24 +144,24 @@ export const APP_CONFIG = {
 
 ## Step 6: Build the Android APK & Install on Both Phones
 
-1. **Build the APK** (from PowerShell):
+1. **Build the Standalone APK** (from PowerShell — `assembleRelease` bundles the JavaScript inside the APK so the app runs on phones without needing Metro or your laptop):
    ```powershell
    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
    $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
    cd "c:\Users\DELL\OneDrive\Desktop\MOBILE CONTROL\apps\mobile\android"
-   .\gradlew.bat assembleDebug
+   .\gradlew.bat assembleRelease
    ```
-   The APK will be generated at:
-   `apps\mobile\android\app\build\outputs\apk\debug\app-debug.apk`
+   The standalone APK will be generated at:
+   `apps\mobile\android\app\build\outputs\apk\release\app-release.apk`
 
-   *(For a production Play Store build, generate a release keystore and run `.\gradlew.bat bundleRelease` — see `docs/DEPLOYMENT.md`.)*
+   *(For Google Play Store submission, configure your own release keystore and run `.\gradlew.bat bundleRelease` — see `docs/DEPLOYMENT.md`.)*
 
 2. **Install on Phone 1 (Your Phone) and Phone 2 (Your Father's Phone):**
    - **Via USB (ADB):** Enable *Developer Options → USB Debugging* on each phone, connect via USB, and run:
      ```powershell
-     & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r "apps\mobile\android\app\build\outputs\apk\debug\app-debug.apk"
+     & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r "apps\mobile\android\app\build\outputs\apk\release\app-release.apk"
      ```
-   - **Via File Transfer / WhatsApp / Drive:** Copy `app-debug.apk` to your father's phone, tap it, and allow *"Install from this source"*.
+   - **Via File Transfer / WhatsApp / Drive:** Copy `app-release.apk` to your father's phone, tap it, and allow *"Install from this source"*.
 
 ---
 
