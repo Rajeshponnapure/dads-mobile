@@ -19,6 +19,32 @@ async function requestSingle(permission: Parameters<typeof PermissionsAndroid.re
   return 'DENIED';
 }
 
+export async function checkPermissionStatus() {
+  if (Platform.OS !== 'android') {
+    return { mic: true, camera: true, notifications: true, bluetooth: true };
+  }
+  const mic = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+  const camera = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA);
+  const notifications =
+    Platform.Version >= 33
+      ? await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)
+      : true;
+  const bluetooth =
+    Platform.Version >= 31
+      ? await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT)
+      : true;
+  return { mic, camera, notifications, bluetooth };
+}
+
+export async function requestEssentialCallPermissions(): Promise<{
+  mic: PermissionOutcome;
+  notifications: PermissionOutcome;
+}> {
+  const mic = await requestMicrophonePermission();
+  const notifications = await requestNotificationPermission();
+  return { mic, notifications };
+}
+
 export async function requestMicrophonePermission(): Promise<PermissionOutcome> {
   return requestSingle(
     PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,

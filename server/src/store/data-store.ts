@@ -76,6 +76,7 @@ export interface DataStore {
   // Remote requests, sessions & consents
   saveRemoteRequest(req: RemoteAccessRequest): Promise<void>;
   getRemoteRequest(requestId: string): Promise<RemoteAccessRequest | null>;
+  listPendingRemoteRequestsForUser(userId: string): Promise<RemoteAccessRequest[]>;
   saveRemoteSession(session: RemoteSessionRecord): Promise<void>;
   getRemoteSession(sessionId: string): Promise<RemoteSessionRecord | null>;
   listActiveSessionsForUser(userId: string): Promise<RemoteSessionRecord[]>;
@@ -274,6 +275,16 @@ export class InMemoryDataStore implements DataStore {
 
   async getRemoteRequest(requestId: string): Promise<RemoteAccessRequest | null> {
     return this.remoteRequests.get(requestId) ?? null;
+  }
+
+  async listPendingRemoteRequestsForUser(userId: string): Promise<RemoteAccessRequest[]> {
+    const out: RemoteAccessRequest[] = [];
+    for (const r of this.remoteRequests.values()) {
+      if (r.targetUserId === userId && r.status === 'PENDING') {
+        out.push(structuredClone(r));
+      }
+    }
+    return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async saveRemoteSession(session: RemoteSessionRecord): Promise<void> {
@@ -525,12 +536,17 @@ export class FirestoreDataStore implements DataStore {
   }
 
   async listCallHistoryForUser(userId: string, limit = 50): Promise<CallRecord[]> {
+    // Query without orderBy so Firestore works reliably even before composite indexes finish building.
     const [s1, s2] = await Promise.all([
-      this.db.collection('calls').where('callerId', '==', userId).orderBy('createdAt', 'desc').limit(limit).get(),
-      this.db.collection('calls').where('calleeId', '==', userId).orderBy('createdAt', 'desc').limit(limit).get(),
+      this.db.collection('calls').where('callerId', '==', userId).limit(200).get(),
+      this.db.collection('calls').where('calleeId', '==', userId).limit(200).get(),
     ]);
-    return [...s1.docs, ...s2.docs]
-      .map((d) => d.data() as CallRecord)
+    const byId = new Map<string, CallRecord>();
+    for (const doc of [...s1.docs, ...s2.docs]) {
+      const rec = doc.data() as CallRecord;
+      byId.set(rec.callId, rec);
+    }
+    return Array.from(byId.values())
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
   }
@@ -542,6 +558,18 @@ export class FirestoreDataStore implements DataStore {
   async getRemoteRequest(requestId: string): Promise<RemoteAccessRequest | null> {
     const snap = await this.db.collection('remoteRequests').doc(requestId).get();
     return snap.exists ? (snap.data() as RemoteAccessRequest) : null;
+  }
+
+  async listPendingRemoteRequestsForUser(userId: string): Promise<RemoteAccessRequest[]> {
+    const snap = await this.db
+      .collection('remoteRequests')
+      .where('targetUserId', '==', userId)
+      .limit(50)
+      .get();
+    return snap.docs
+      .map((d) => d.data() as RemoteAccessRequest)
+      .filter((r) => r.status === 'PENDING')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async saveRemoteSession(session: RemoteSessionRecord): Promise<void> {
@@ -563,11 +591,15 @@ export class FirestoreDataStore implements DataStore {
 
   async listSessionHistoryForUser(userId: string, limit = 50): Promise<RemoteSessionRecord[]> {
     const [s1, s2] = await Promise.all([
-      this.db.collection('remoteSessions').where('requesterId', '==', userId).limit(limit).get(),
-      this.db.collection('remoteSessions').where('targetUserId', '==', userId).limit(limit).get(),
+      this.db.collection('remoteSessions').where('requesterId', '==', userId).limit(200).get(),
+      this.db.collection('remoteSessions').where('targetUserId', '==', userId).limit(200).get(),
     ]);
-    return [...s1.docs, ...s2.docs]
-      .map((d) => d.data() as RemoteSessionRecord)
+    const byId = new Map<string, RemoteSessionRecord>();
+    for (const doc of [...s1.docs, ...s2.docs]) {
+      const rec = doc.data() as RemoteSessionRecord;
+      byId.set(rec.sessionId, rec);
+    }
+    return Array.from(byId.values())
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
       .slice(0, limit);
   }
@@ -598,10 +630,12 @@ export class FirestoreDataStore implements DataStore {
     const snap = await this.db
       .collection('auditEvents')
       .where('actorId', '==', userId)
-      .orderBy('timestamp', 'desc')
-      .limit(limit)
+      .limit(200)
       .get();
-    return snap.docs.map((d) => d.data() as AuditEvent);
+    return snap.docs
+      .map((d) => d.data() as AuditEvent)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, limit);
   }
 
   async deleteUserAccountData(userId: string): Promise<void> {

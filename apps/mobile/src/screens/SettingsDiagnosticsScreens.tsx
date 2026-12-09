@@ -6,27 +6,34 @@ import { AppButton, Card, formatReadableDate, ScreenContainer, StatusBadge, useT
 import { useAppStore } from '../state/useAppStore';
 import { DeviceCapabilitiesBridge, IncomingCallBridge } from '../native/NativeModules';
 import {
+  checkPermissionStatus,
   requestBluetoothPermission,
   requestCameraPermission,
   requestMicrophonePermission,
   requestNotificationPermission,
+  type PermissionOutcome,
 } from '../services/RuntimePermissions';
 import type { ApiClient } from '../services/ApiClient';
 
 export function HistoryScreen({ api }: { api: ApiClient }) {
   const theme = useTheme();
+  const me = useAppStore((s) => s.user);
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [sessions, setSessions] = useState<RemoteSessionRecord[]>([]);
+  const [peerNames, setPeerNames] = useState<Record<string, string>>({});
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = async () => {
     setRefreshing(true);
+    setErrorMsg(null);
     try {
       const [c, s] = await Promise.all([api.getCallHistory(), api.getSessionHistory()]);
       setCalls(c.calls);
       setSessions(s.sessions);
-    } catch {
-      // ignore if offline
+      setPeerNames({ ...(c.peerNames ?? {}), ...(s.peerNames ?? {}) });
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Unable to load activity history.');
     } finally {
       setRefreshing(false);
     }
@@ -39,49 +46,80 @@ export function HistoryScreen({ api }: { api: ApiClient }) {
 
   return (
     <ScreenContainer refreshing={refreshing} onRefresh={load}>
+      {errorMsg && (
+        <Card>
+          <Text style={[styles.heading, { color: theme.colors.error }]}>Could Not Load History</Text>
+          <Text style={{ color: theme.colors.textSecondary }}>{errorMsg}</Text>
+          <AppButton title="Retry" variant="outline" compact onPress={load} />
+        </Card>
+      )}
+
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>Recent Calls</Text>
         {calls.length === 0 ? (
-          <Text style={{ color: theme.colors.textSecondary }}>No calls recorded yet.</Text>
+          <Text style={{ color: theme.colors.textSecondary }}>
+            {refreshing ? 'Loading calls...' : 'No calls recorded yet.'}
+          </Text>
         ) : (
-          calls.map((c) => (
-            <View key={c.callId} style={[styles.row, { borderColor: theme.colors.border }]}>
-              <View style={styles.rowBetween}>
-                <StatusBadge
-                  label={c.state}
-                  tone={c.state === 'ENDED' || c.state === 'CONNECTED' ? 'success' : 'warning'}
-                />
-                <Text style={{ color: theme.colors.textSecondary }}>{formatReadableDate(c.createdAt)}</Text>
-              </View>
-              {c.terminationReason && (
+          calls.map((c) => {
+            const isOutgoing = me ? c.callerId === me.userId : true;
+            const peerId = isOutgoing ? c.calleeId : c.callerId;
+            const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
+            const typeLabel =
+              c.callType === 'video'
+                ? 'Video Call'
+                : c.callType === 'remote_assist'
+                  ? 'Remote Assistance'
+                  : 'Voice Call';
+            return (
+              <View key={c.callId} style={[styles.row, { borderColor: theme.colors.border }]}>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.deviceTitle, { color: theme.colors.text }]}>
+                    {isOutgoing ? '↗' : '↙'} {peerLabel} • {typeLabel}
+                  </Text>
+                  <StatusBadge
+                    label={c.state}
+                    tone={c.state === 'ENDED' || c.state === 'CONNECTED' ? 'success' : 'warning'}
+                  />
+                </View>
                 <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
-                  Reason: {c.terminationReason}
+                  {formatReadableDate(c.createdAt)}
+                  {c.terminationReason ? ` • ${c.terminationReason}` : ''}
                 </Text>
-              )}
-            </View>
-          ))
+              </View>
+            );
+          })
         )}
       </Card>
 
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>Remote Assistance Sessions</Text>
         {sessions.length === 0 ? (
-          <Text style={{ color: theme.colors.textSecondary }}>No remote sessions recorded yet.</Text>
+          <Text style={{ color: theme.colors.textSecondary }}>
+            {refreshing ? 'Loading sessions...' : 'No remote sessions recorded yet.'}
+          </Text>
         ) : (
-          sessions.map((s) => (
-            <View key={s.sessionId} style={[styles.row, { borderColor: theme.colors.border }]}>
-              <View style={styles.rowBetween}>
-                <StatusBadge
-                  label={s.status}
-                  tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}
-                />
-                <Text style={{ color: theme.colors.textSecondary }}>{formatReadableDate(s.startedAt)}</Text>
+          sessions.map((s) => {
+            const isHelper = me ? s.requesterId === me.userId : true;
+            const peerId = isHelper ? s.targetUserId : s.requesterId;
+            const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
+            return (
+              <View key={s.sessionId} style={[styles.row, { borderColor: theme.colors.border }]}>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.deviceTitle, { color: theme.colors.text }]}>
+                    {isHelper ? 'Helped' : 'Assisted by'} {peerLabel}
+                  </Text>
+                  <StatusBadge
+                    label={s.status}
+                    tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}
+                  />
+                </View>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+                  {formatReadableDate(s.startedAt)} • Capabilities: {s.approvedCapabilities.join(', ')}
+                </Text>
               </View>
-              <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
-                Capabilities: {s.approvedCapabilities.join(', ')}
-              </Text>
-            </View>
-          ))
+            );
+          })
         )}
       </Card>
     </ScreenContainer>
@@ -95,6 +133,43 @@ export function DiagnosticsAndPermissionsScreen({
 }) {
   const theme = useTheme();
   const cap = useAppStore((s) => s.capabilities);
+  const [perms, setPerms] = useState({ mic: false, camera: false, notifications: false, bluetooth: false });
+  const [fullScreenOk, setFullScreenOk] = useState(true);
+
+  const syncPerms = async () => {
+    const [p, fs] = await Promise.all([
+      checkPermissionStatus(),
+      IncomingCallBridge.canUseFullScreenIntent().catch(() => true),
+    ]);
+    setPerms(p);
+    setFullScreenOk(fs);
+    await onRefreshCapabilities();
+  };
+
+  useEffect(() => {
+    syncPerms().catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handlePermissionPrompt = async (
+    label: string,
+    requester: () => Promise<PermissionOutcome>,
+  ) => {
+    const outcome = await requester();
+    await syncPerms();
+    if (outcome === 'NEVER_ASK_AGAIN') {
+      Alert.alert(
+        `${label} Blocked`,
+        `${label} was previously denied with "Don't ask again". Open Android App Settings to allow it.`,
+        [
+          { text: 'Open Settings', onPress: () => DeviceCapabilitiesBridge.openAppDetailsSettings() },
+          { text: 'Cancel', style: 'cancel' },
+        ],
+      );
+    } else if (outcome === 'DENIED') {
+      Alert.alert(`${label} Denied`, `${label} is needed for this feature to work.`);
+    }
+  };
 
   return (
     <ScreenContainer>
@@ -123,59 +198,74 @@ export function DiagnosticsAndPermissionsScreen({
               label={`Remote Control: ${cap.remoteInteraction.status} — ${cap.remoteInteraction.reason}`}
               tone={cap.remoteInteraction.status === 'SUPPORTED' ? 'success' : 'neutral'}
             />
+            <StatusBadge
+              label={
+                cap.batteryOptimizationIgnored
+                  ? 'Background Reliability: Battery Unrestricted'
+                  : 'Background Advisory: Battery optimization enabled (optional for killed-app ringing)'
+              }
+              tone={cap.batteryOptimizationIgnored ? 'success' : 'neutral'}
+            />
           </>
         ) : (
           <Text style={{ color: theme.colors.textSecondary }}>Collecting device capabilities...</Text>
         )}
-        <AppButton title="Refresh Diagnostics" onPress={onRefreshCapabilities} />
+        <AppButton title="Refresh Diagnostics" onPress={() => syncPerms()} />
       </Card>
 
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>Permissions & OEM Battery Setup</Text>
+        <Text style={[styles.heading, { color: theme.colors.text }]}>System Permissions & Setup</Text>
+        <View style={styles.permRow}>
+          <StatusBadge label={`Mic: ${perms.mic ? 'Granted' : 'Needed'}`} tone={perms.mic ? 'success' : 'error'} />
+          <StatusBadge
+            label={`Notifications: ${perms.notifications ? 'Granted' : 'Needed'}`}
+            tone={perms.notifications ? 'success' : 'warning'}
+          />
+          <StatusBadge
+            label={`Camera: ${perms.camera ? 'Granted' : 'Optional'}`}
+            tone={perms.camera ? 'success' : 'neutral'}
+          />
+          <StatusBadge
+            label={`Bluetooth: ${perms.bluetooth ? 'Granted' : 'Optional'}`}
+            tone={perms.bluetooth ? 'success' : 'neutral'}
+          />
+          <StatusBadge
+            label={`Lockscreen Calls: ${fullScreenOk ? 'Allowed' : 'Needed'}`}
+            tone={fullScreenOk ? 'success' : 'warning'}
+          />
+        </View>
         <AppButton
-          title="1. Allow Microphone (Voice Calls)"
-          variant="outline"
-          onPress={async () => {
-            await requestMicrophonePermission();
-            await onRefreshCapabilities();
-          }}
+          title={perms.mic ? 'Microphone: Granted' : '1. Allow Microphone (System Prompt)'}
+          variant={perms.mic ? 'outline' : 'primary'}
+          onPress={() => handlePermissionPrompt('Microphone', requestMicrophonePermission)}
         />
         <AppButton
-          title="2. Allow Notifications (Incoming Calls)"
-          variant="outline"
-          onPress={async () => {
-            await requestNotificationPermission();
-            await onRefreshCapabilities();
-          }}
+          title={perms.notifications ? 'Notifications: Granted' : '2. Allow Notifications (System Prompt)'}
+          variant={perms.notifications ? 'outline' : 'primary'}
+          onPress={() => handlePermissionPrompt('Notifications', requestNotificationPermission)}
         />
         <AppButton
-          title="3. Allow Camera (Video Calls)"
+          title={perms.camera ? 'Camera: Granted' : '3. Allow Camera (System Prompt)'}
           variant="outline"
-          onPress={async () => {
-            await requestCameraPermission();
-            await onRefreshCapabilities();
-          }}
+          onPress={() => handlePermissionPrompt('Camera', requestCameraPermission)}
         />
         <AppButton
-          title="4. Allow Lockscreen Full-Screen Calls (Android 14+)"
+          title={perms.bluetooth ? 'Bluetooth Audio: Granted' : '4. Allow Bluetooth Audio (System Prompt)'}
+          variant="outline"
+          onPress={() => handlePermissionPrompt('Bluetooth Audio', requestBluetoothPermission)}
+        />
+        <AppButton
+          title={fullScreenOk ? 'Full-Screen Call Alerts: Allowed' : '5. Allow Full-Screen Incoming Calls (Settings)'}
           variant="outline"
           onPress={() => IncomingCallBridge.openFullScreenIntentSettings()}
         />
         <AppButton
-          title="5. Allow Bluetooth Audio"
-          variant="outline"
-          onPress={async () => {
-            await requestBluetoothPermission();
-            await onRefreshCapabilities();
-          }}
-        />
-        <AppButton
-          title="6. Battery Optimization (Xiaomi / Redmi)"
+          title="6. Battery Optimization Exemption (Optional)"
           variant="outline"
           onPress={() => DeviceCapabilitiesBridge.openBatteryOptimizationSettings()}
         />
         <AppButton
-          title="7. Accessibility Settings (Optional Control)"
+          title="7. Accessibility Settings (Required only for Remote Control)"
           variant="outline"
           onPress={() => DeviceCapabilitiesBridge.openAccessibilitySettings()}
         />
@@ -340,6 +430,7 @@ const styles = StyleSheet.create({
   row: { paddingVertical: 10, borderBottomWidth: 1, gap: 6 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  permRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   input: {
     borderWidth: 1,
     borderRadius: 10,

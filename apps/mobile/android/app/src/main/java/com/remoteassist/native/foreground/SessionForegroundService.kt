@@ -62,17 +62,19 @@ class SessionForegroundService : Service() {
                 val notification = buildNotification(peerName, voice, screen, control)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val fgsType = if (voice) {
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        // Android 14+: WebRTCModule's MediaProjectionService holds the mediaProjection FGS token;
+                        // SessionForegroundService holds microphone FGS during active calls.
+                        if (voice) {
+                            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                         } else {
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                            // Do not start mediaProjection FGS without holding the MediaProjection token
+                            stopSelf()
                         }
-                        startForeground(NOTIFICATION_ID, notification, fgsType)
                     } else {
                         startForeground(NOTIFICATION_ID, notification)
                     }
                 } catch (_: SecurityException) {
-                    // Fail safely if OS revoked mic or projection permission mid-transition (SEC-AC-07)
+                    // Fail safely if OS revoked mic permission mid-transition (SEC-AC-07)
                     stopSelf()
                 }
             }

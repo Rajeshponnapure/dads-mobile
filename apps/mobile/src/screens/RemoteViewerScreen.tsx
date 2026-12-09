@@ -46,6 +46,7 @@ export function RemoteViewerScreen({
   const peerName = useAppStore((s) => s.incomingCallCallerName) ?? 'Trusted Contact';
   const accessibilityConnected = useAppStore((s) => s.accessibilityConnected);
   const protectedContentDetected = useAppStore((s) => s.protectedContentDetected);
+  const controlStatusMessage = useAppStore((s) => s.controlStatusMessage);
   const telemetry = useAppStore((s) => s.telemetry);
   const qualityTier = useAppStore((s) => s.qualityTier);
   const remoteScreenSize = useAppStore((s) => s.remoteScreenSize);
@@ -54,10 +55,15 @@ export function RemoteViewerScreen({
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
   const [tapMode, setTapMode] = useState<'tap' | 'doubleTap' | 'longPress'>('tap');
   const [sessionSec, setSessionSec] = useState(0);
-  const [viewerSize, setViewerSize] = useState({ width: 1, height: 1 });
   const [tapFeedback, setTapFeedback] = useState<{ x: number; y: number } | null>(null);
+  const viewerSizeRef = useRef({ width: 1, height: 1 });
+  const canSendRef = useRef(false);
+  const tapModeRef = useRef(tapMode);
+  const targetSizeRef = useRef({ w: 1080, h: 2400 });
   const touchStart = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastTapTime = useRef<number>(0);
+
+  tapModeRef.current = tapMode;
 
   useEffect(() => {
     if (!activeSession) {
@@ -67,6 +73,51 @@ export function RemoteViewerScreen({
     const timer = setInterval(() => setSessionSec((s) => s + 1), 1000);
     return () => clearInterval(timer);
   }, [activeSession]);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => canSendRef.current,
+      onMoveShouldSetPanResponder: () => canSendRef.current,
+      onPanResponderGrant: (evt) => {
+        touchStart.current = {
+          x: evt.nativeEvent.locationX,
+          y: evt.nativeEvent.locationY,
+          time: Date.now(),
+        };
+      },
+      onPanResponderRelease: (evt) => {
+        if (!touchStart.current || !canSendRef.current) return;
+        const { width, height } = viewerSizeRef.current;
+        const { w: tW, h: tH } = targetSizeRef.current;
+        const startPt = mapTouchToNormalizedScreen(touchStart.current.x, touchStart.current.y, width, height, tW, tH);
+        const endPt = mapTouchToNormalizedScreen(evt.nativeEvent.locationX, evt.nativeEvent.locationY, width, height, tW, tH);
+        if (!startPt || !endPt) return;
+
+        const dt = Date.now() - touchStart.current.time;
+        const dx = Math.abs(endPt.x - startPt.x);
+        const dy = Math.abs(endPt.y - startPt.y);
+
+        setTapFeedback({ x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY });
+        setTimeout(() => setTapFeedback(null), 500);
+
+        if (dx < 0.03 && dy < 0.03) {
+          const now = Date.now();
+          if (tapModeRef.current === 'doubleTap' || now - lastTapTime.current < 280) {
+            onSendGesture('doubleTap', startPt);
+            lastTapTime.current = 0;
+          } else if (tapModeRef.current === 'longPress' || dt > 450) {
+            onSendGesture('longPress', startPt, undefined, Math.max(600, dt));
+          } else {
+            onSendGesture('tap', startPt);
+            lastTapTime.current = now;
+          }
+        } else {
+          onSendGesture('swipe', startPt, endPt, Math.max(160, Math.min(1200, dt)));
+        }
+        touchStart.current = null;
+      },
+    }),
+  ).current;
 
   if (!activeSession) {
     return (
@@ -86,63 +137,11 @@ export function RemoteViewerScreen({
   const screenActive = activeSession.activeCapabilities.includes('screen_share');
   const controlActive = activeSession.activeCapabilities.includes('remote_control');
   const canSendGestures = !isDeviceOwner && screenActive && controlActive;
+  canSendRef.current = canSendGestures;
 
   const targetW = remoteScreenSize?.width ?? activeSession.targetScreenWidthPx ?? 1080;
   const targetH = remoteScreenSize?.height ?? activeSession.targetScreenHeightPx ?? 2400;
-
-  const panResponder = PanResponder.create({
-    onStartShouldSetPanResponder: () => canSendGestures,
-    onPanResponderGrant: (evt) => {
-      touchStart.current = {
-        x: evt.nativeEvent.locationX,
-        y: evt.nativeEvent.locationY,
-        time: Date.now(),
-      };
-    },
-    onPanResponderRelease: (evt) => {
-      if (!touchStart.current || !canSendGestures) return;
-      const startPt = mapTouchToNormalizedScreen(
-        touchStart.current.x,
-        touchStart.current.y,
-        viewerSize.width,
-        viewerSize.height,
-        targetW,
-        targetH,
-      );
-      const endPt = mapTouchToNormalizedScreen(
-        evt.nativeEvent.locationX,
-        evt.nativeEvent.locationY,
-        viewerSize.width,
-        viewerSize.height,
-        targetW,
-        targetH,
-      );
-      if (!startPt || !endPt) return;
-
-      const dt = Date.now() - touchStart.current.time;
-      const dx = Math.abs(endPt.x - startPt.x);
-      const dy = Math.abs(endPt.y - startPt.y);
-
-      setTapFeedback({ x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY });
-      setTimeout(() => setTapFeedback(null), 500);
-
-      if (dx < 0.03 && dy < 0.03) {
-        const now = Date.now();
-        if (tapMode === 'doubleTap' || now - lastTapTime.current < 280) {
-          onSendGesture('doubleTap', startPt);
-          lastTapTime.current = 0;
-        } else if (tapMode === 'longPress' || dt > 450) {
-          onSendGesture('longPress', startPt, undefined, Math.max(600, dt));
-        } else {
-          onSendGesture('tap', startPt);
-          lastTapTime.current = now;
-        }
-      } else {
-        onSendGesture('swipe', startPt, endPt, Math.max(160, Math.min(1200, dt)));
-      }
-      touchStart.current = null;
-    },
-  });
+  targetSizeRef.current = { w: targetW, h: targetH };
 
   // RECIPIENT (DEVICE OWNER) INTERFACE
   if (isDeviceOwner) {
@@ -251,13 +250,18 @@ export function RemoteViewerScreen({
           fullScreen ? styles.fullScreenViewer : styles.viewerBox,
           { borderColor: theme.colors.border },
         ]}
-        onLayout={(e: LayoutChangeEvent) =>
-          setViewerSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })
-        }
+        onLayout={(e: LayoutChangeEvent) => {
+          viewerSizeRef.current = { width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height };
+        }}
         {...panResponder.panHandlers}
       >
-        {remoteStream && screenActive ? (
-          <RTCView streamURL={remoteStream.toURL()} style={styles.rtcView} objectFit={fitMode} />
+        {remoteStream && remoteStream.getVideoTracks().length > 0 && screenActive ? (
+          <RTCView
+            key={`${remoteStream.toURL()}_scr`}
+            streamURL={remoteStream.toURL()}
+            style={styles.rtcView}
+            objectFit={fitMode}
+          />
         ) : (
           <View style={styles.waitingBox}>
             <Text style={styles.waitingTitle}>
@@ -298,6 +302,11 @@ export function RemoteViewerScreen({
       {!fullScreen && (
         <Card>
           <Text style={[styles.subheading, { color: theme.colors.text }]}>Remote Interaction Toolbar</Text>
+          {controlStatusMessage && (
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
+              Control status: {controlStatusMessage}
+            </Text>
+          )}
           {!controlActive ? (
             <Text style={{ color: theme.colors.textSecondary }}>
               View-only mode. The device owner must enable Accessibility and grant session control consent before gestures are active.

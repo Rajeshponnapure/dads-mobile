@@ -173,19 +173,19 @@ class DeviceCapabilitiesModule(private val reactContext: ReactApplicationContext
 
     private fun classifyVoice(mic: Boolean, notif: Boolean, batteryIgnored: Boolean): WritableMap {
         val map = Arguments.createMap()
-        when {
-            !mic -> {
-                map.putString("status", "UNSUPPORTED")
-                map.putString("reason", "Microphone permission not granted")
+        if (!mic) {
+            map.putString("status", "UNSUPPORTED")
+            map.putString("reason", "Microphone permission not granted")
+        } else {
+            // BUG-010 fix: Once microphone is granted, voice calling itself is SUPPORTED.
+            // Notification / OEM battery settings are tracked separately for background delivery advisories.
+            map.putString("status", "SUPPORTED")
+            val advisory = when {
+                !notif -> "Voice calling ready (enable notifications for incoming call popups)"
+                !batteryIgnored -> "Voice calling ready"
+                else -> "Voice calling ready"
             }
-            !notif || !batteryIgnored -> {
-                map.putString("status", "DEGRADED")
-                map.putString("reason", "Incoming call alerts may be delayed without notification permission or battery exemption")
-            }
-            else -> {
-                map.putString("status", "SUPPORTED")
-                map.putString("reason", "Voice calling ready")
-            }
+            map.putString("reason", advisory)
         }
         return map
     }

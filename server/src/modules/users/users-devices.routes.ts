@@ -140,10 +140,28 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'Device not found' });
     }
     const now = new Date().toISOString();
-    await store.saveDevice({ ...device, revokedAt: now });
+    if (!device.revokedAt) {
+      await store.saveDevice({ ...device, revokedAt: now, pushToken: null });
+    }
 
-    // SEC-IA-06: Close sockets and terminate active sessions involving this device
+    // SEC-IA-06: Emit device:revoked, close sockets, and terminate active calls & sessions for this device
     signaling.disconnectDevice(uid, deviceId);
+
+    const activeCalls = await store.listActiveCallsForUser(uid);
+    for (const c of activeCalls) {
+      if (c.callerDeviceId === deviceId || c.calleeDeviceId === deviceId) {
+        const updatedCall = {
+          ...c,
+          state: 'ENDED' as const,
+          endedAt: now,
+          terminationReason: 'DEVICE_REVOKED',
+        };
+        await store.saveCall(updatedCall);
+        signaling.emitToUser(c.callerId, 'call:end', { call: updatedCall });
+        signaling.emitToUser(c.calleeId, 'call:end', { call: updatedCall });
+      }
+    }
+
     const activeSessions = await store.listActiveSessionsForUser(uid);
     for (const s of activeSessions) {
       if (s.requesterDeviceId === deviceId || s.targetDeviceId === deviceId) {

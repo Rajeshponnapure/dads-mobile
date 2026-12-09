@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { BackHandler, StatusBar, StyleSheet, Text, ToastAndroid, TouchableOpacity, View } from 'react-native';
+import { BackHandler, Modal, StatusBar, StyleSheet, Text, ToastAndroid, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MediaStream } from 'react-native-webrtc';
 import type { CallType, ControlCommand } from '@remote-assist/shared-types';
-import { SafetyBanner, useTheme } from '../components/UI';
+import { AppButton, Avatar, SafetyBanner, useTheme } from '../components/UI';
 import { AuthScreen, OnboardingScreen, PrivacyDisclosuresScreen, SplashScreen } from '../screens/OnboardingAuthScreens';
 import {
   HomeDashboardScreen,
@@ -92,6 +92,7 @@ export function AppNavigator({
     enableRemoteControl: () => void;
     disableRemoteControl: () => void;
     revokeSession: () => void;
+    onDeviceRevoked: (deviceId: string) => Promise<void> | void;
     sendGesture: (
       type: ControlCommand['type'],
       start: { x: number; y: number },
@@ -107,6 +108,7 @@ export function AppNavigator({
   const [lastBackPress, setLastBackPress] = useState(0);
   const activeCall = useAppStore((s) => s.activeCall);
   const activeSession = useAppStore((s) => s.activeSession);
+  const pendingRemoteRequest = useAppStore((s) => s.pendingRemoteRequest);
 
   // Instruction 5: Prevent Android system Back / gesture / Accessibility Back from closing the app unexpectedly
   useEffect(() => {
@@ -215,7 +217,12 @@ export function AppNavigator({
           <TrustedContactsAndDevicesScreen api={api} mode="contacts" onRefresh={actions.refreshAll} />
         )}
         {route === 'Devices' && (
-          <TrustedContactsAndDevicesScreen api={api} mode="devices" onRefresh={actions.refreshAll} />
+          <TrustedContactsAndDevicesScreen
+            api={api}
+            mode="devices"
+            onRefresh={actions.refreshAll}
+            onDeviceRevoked={actions.onDeviceRevoked}
+          />
         )}
         {route === 'Call' && (
           <CallScreen
@@ -313,6 +320,62 @@ export function AppNavigator({
       ) : (
         <View style={{ height: insets.bottom }} />
       )}
+
+      {/* Global Incoming Remote Assistance Popup Modal (BUG-006) */}
+      <Modal
+        visible={Boolean(pendingRemoteRequest)}
+        transparent
+        animationType="fade"
+        onRequestClose={actions.rejectAssistance}
+      >
+        {pendingRemoteRequest && (
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.warning }]}>
+              <View style={styles.modalHeader}>
+                <Avatar name={pendingRemoteRequest.requesterDisplayName} size={48} />
+                <View style={styles.content}>
+                  <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+                    Remote Assistance Request
+                  </Text>
+                  <Text style={{ color: theme.colors.textSecondary }}>
+                    From {pendingRemoteRequest.requesterDisplayName}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={{ color: theme.colors.text, fontSize: 14 }}>
+                Requesting:{' '}
+                <Text style={{ fontWeight: '800' }}>
+                  {pendingRemoteRequest.requestedCapabilities
+                    .map((c) => (c === 'screen_share' ? 'Live Screen View' : 'Remote Touch Gestures'))
+                    .join(' + ')}
+                </Text>
+              </Text>
+
+              <View style={[styles.modalSafetyBox, { backgroundColor: theme.colors.errorSoft }]}>
+                <Text style={{ color: theme.colors.error, fontWeight: '700', fontSize: 12 }}>
+                  Safety Check: Only approve if you trust this caller. Never open banking apps or share OTPs. You can stop sharing at any time.
+                </Text>
+              </View>
+
+              <View style={styles.modalActions}>
+                <AppButton
+                  title="Approve Screen Only"
+                  onPress={() => actions.approveAssistance(['screen_share'])}
+                />
+                {pendingRemoteRequest.requestedCapabilities.includes('remote_control') && (
+                  <AppButton
+                    title="Approve Screen + Touch Control"
+                    variant="secondary"
+                    onPress={() => actions.approveAssistance(['screen_share', 'remote_control'])}
+                  />
+                )}
+                <AppButton title="Decline Request" variant="danger" onPress={actions.rejectAssistance} />
+              </View>
+            </View>
+          </View>
+        )}
+      </Modal>
     </View>
   );
 }
@@ -358,4 +421,32 @@ const styles = StyleSheet.create({
   },
   tabIcon: { fontSize: 16, fontWeight: '800' },
   tabLabel: { fontSize: 12, fontWeight: '800' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.72)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    borderRadius: 20,
+    borderWidth: 2,
+    padding: 20,
+    gap: 14,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  modalSafetyBox: {
+    padding: 12,
+    borderRadius: 12,
+  },
+  modalActions: {
+    gap: 10,
+  },
 });

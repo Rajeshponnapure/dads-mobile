@@ -28,6 +28,7 @@ class RemoteControlModule(private val reactContext: ReactApplicationContext) :
     private var controlConsented: Boolean = false
 
     private var lastSeq: Long = -1L
+    private var sessionClockOffsetMs: Long? = null
     private val recentCommandTimestamps = ArrayDeque<Long>()
 
     init {
@@ -55,6 +56,7 @@ class RemoteControlModule(private val reactContext: ReactApplicationContext) :
             activeDeviceId = deviceId
             controlConsented = true
             lastSeq = -1L
+            sessionClockOffsetMs = null
             recentCommandTimestamps.clear()
         } else {
             revokeControlState()
@@ -95,7 +97,17 @@ class RemoteControlModule(private val reactContext: ReactApplicationContext) :
 
         val nowMs = System.currentTimeMillis()
         val cmdTs = command.getDouble("ts").toLong()
-        if (abs(nowMs - cmdTs) > 3000L) {
+        // Calibrate peer clock skew on first valid command up to 5 min drift, then enforce 5s freshness
+        val offset = sessionClockOffsetMs ?: run {
+            val diff = nowMs - cmdTs
+            if (abs(diff) > 300_000L) {
+                promise.reject("STALE_COMMAND", "Clock skew exceeds 5 minutes or command expired")
+                return
+            }
+            sessionClockOffsetMs = diff
+            diff
+        }
+        if (abs((nowMs - offset) - cmdTs) > 5000L) {
             promise.reject("STALE_COMMAND", "Command timestamp outside freshness window")
             return
         }
@@ -147,6 +159,7 @@ class RemoteControlModule(private val reactContext: ReactApplicationContext) :
         activeSessionId = null
         activeDeviceId = null
         lastSeq = -1L
+        sessionClockOffsetMs = null
         recentCommandTimestamps.clear()
     }
 

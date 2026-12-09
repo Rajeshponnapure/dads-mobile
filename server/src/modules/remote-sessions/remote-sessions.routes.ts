@@ -25,7 +25,7 @@ export async function registerRemoteSessionRoutes(
   app: FastifyInstance,
   deps: RemoteSessionDeps,
 ): Promise<void> {
-  const { store, audit, signaling, authenticate } = deps;
+  const { store, audit, signaling, notifications, authenticate } = deps;
 
   app.post('/v1/remote-requests', { preHandler: authenticate as never }, async (req, reply) => {
     const parsed = CreateRemoteRequestSchema.safeParse(req.body);
@@ -83,7 +83,38 @@ export async function registerRemoteSessionRoutes(
     });
 
     signaling.emitToUser(targetUserId, 'remote:request', { request });
+    const targetDevices = await store.listUserDevices(targetUserId);
+    const pushTokens = targetDevices
+      .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+      .map((d) => d.pushToken as string);
+    if (pushTokens.length > 0) {
+      await notifications
+        .sendToTokens(pushTokens, {
+          type: 'REMOTE_REQUEST',
+          requestId: request.requestId,
+          ...(callId ? { callId } : {}),
+          callerId: requesterId,
+          callerDisplayName: request.requesterDisplayName,
+          expiresAt: request.expiresAt,
+        })
+        .catch(() => undefined);
+    }
     return reply.code(201).send({ request });
+  });
+
+  app.get('/v1/remote-requests/pending', { preHandler: authenticate as never }, async (req) => {
+    const uid = req.authUser!.uid;
+    const allPending = await store.listPendingRemoteRequestsForUser(uid);
+    const now = Date.now();
+    const activePending: RemoteAccessRequest[] = [];
+    for (const item of allPending) {
+      if (now > new Date(item.expiresAt).getTime()) {
+        await store.saveRemoteRequest({ ...item, status: 'EXPIRED' });
+      } else {
+        activePending.push(item);
+      }
+    }
+    return { requests: activePending };
   });
 
   app.post('/v1/remote-requests/:id/respond', { preHandler: authenticate as never }, async (req, reply) => {
@@ -345,9 +376,39 @@ export async function registerRemoteSessionRoutes(
     return { session };
   });
 
+  app.get('/v1/sessions/active', { preHandler: authenticate as never }, async (req) => {
+    const uid = req.authUser!.uid;
+    const sessions = await store.listActiveSessionsForUser(uid);
+    const now = Date.now();
+    const active: RemoteSessionRecord[] = [];
+    for (const s of sessions) {
+      if (now > new Date(s.expiresAt).getTime()) {
+        await store.saveRemoteSession({
+          ...s,
+          status: 'EXPIRED',
+          activeCapabilities: [],
+          endedAt: new Date(now).toISOString(),
+          terminationReason: 'SESSION_EXPIRED',
+        });
+      } else {
+        active.push(s);
+      }
+    }
+    return { sessions: active };
+  });
+
   app.get('/v1/sessions/history', { preHandler: authenticate as never }, async (req) => {
-    const sessions = await store.listSessionHistoryForUser(req.authUser!.uid, 50);
-    return { sessions };
+    const uid = req.authUser!.uid;
+    const sessions = await store.listSessionHistoryForUser(uid, 50);
+    const peerIds = Array.from(new Set(sessions.map((s) => (s.requesterId === uid ? s.targetUserId : s.requesterId))));
+    const peerNames: Record<string, string> = {};
+    await Promise.all(
+      peerIds.map(async (pid) => {
+        const u = await store.getUser(pid);
+        if (u) peerNames[pid] = u.displayName;
+      }),
+    );
+    return { sessions, peerNames };
   });
 
   app.get('/v1/audit/me', { preHandler: authenticate as never }, async (req) => {

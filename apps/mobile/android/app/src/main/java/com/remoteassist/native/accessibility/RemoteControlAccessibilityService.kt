@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -14,6 +16,8 @@ import kotlin.math.min
  * and performGlobalAction() APIs. Never reads window text, keystrokes, passwords, or clipboard.
  */
 class RemoteControlAccessibilityService : AccessibilityService() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         @Volatile
@@ -60,13 +64,17 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     ) {
         when (type) {
             "globalBack" -> {
-                val ok = performGlobalAction(GLOBAL_ACTION_BACK)
-                callback(ok, if (ok) null else "GLOBAL_BACK_FAILED")
+                mainHandler.post {
+                    val ok = performGlobalAction(GLOBAL_ACTION_BACK)
+                    callback(ok, if (ok) null else "GLOBAL_BACK_FAILED")
+                }
                 return
             }
             "globalHome" -> {
-                val ok = performGlobalAction(GLOBAL_ACTION_HOME)
-                callback(ok, if (ok) null else "GLOBAL_HOME_FAILED")
+                mainHandler.post {
+                    val ok = performGlobalAction(GLOBAL_ACTION_HOME)
+                    callback(ok, if (ok) null else "GLOBAL_HOME_FAILED")
+                }
                 return
             }
         }
@@ -145,22 +153,25 @@ class RemoteControlAccessibilityService : AccessibilityService() {
             }
         }
 
-        val dispatched = dispatchGesture(
-            builder.build(),
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    callback(true, null)
-                }
+        val built = builder.build()
+        mainHandler.post {
+            val dispatched = dispatchGesture(
+                built,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        callback(true, null)
+                    }
 
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    callback(false, "GESTURE_CANCELLED_OR_PROTECTED_SURFACE")
-                }
-            },
-            null
-        )
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        callback(false, "GESTURE_CANCELLED_OR_PROTECTED_SURFACE")
+                    }
+                },
+                mainHandler
+            )
 
-        if (!dispatched) {
-            callback(false, "DISPATCH_REJECTED")
+            if (!dispatched) {
+                callback(false, "DISPATCH_REJECTED")
+            }
         }
     }
 }

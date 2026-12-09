@@ -40,8 +40,25 @@ class AudioRoutingModule(private val reactContext: ReactApplicationContext) :
             focusRequest = req
             am.requestAudioFocus(req)
             am.mode = AudioManager.MODE_IN_COMMUNICATION
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = false
+            am.isMicrophoneMute = false
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Honor connected Bluetooth/wired headset automatically, otherwise default to earpiece
+                val devices = am.availableCommunicationDevices
+                val preferred = devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                if (preferred != null) {
+                    am.setCommunicationDevice(preferred)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+            }
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("AUDIO_START_ERROR", e.message, e)
@@ -53,13 +70,13 @@ class AudioRoutingModule(private val reactContext: ReactApplicationContext) :
         try {
             val am = audioManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val targetType = when (route) {
-                    "speaker" -> AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    "bluetooth" -> AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                    "wired" -> AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    else -> AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                val allowedTypes = when (route) {
+                    "speaker" -> setOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                    "bluetooth" -> setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+                    "wired" -> setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+                    else -> setOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
                 }
-                val device = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
+                val device = am.availableCommunicationDevices.firstOrNull { it.type in allowedTypes }
                 if (device != null) {
                     am.setCommunicationDevice(device)
                     promise.resolve(route)

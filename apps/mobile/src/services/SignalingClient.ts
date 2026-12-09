@@ -26,6 +26,7 @@ export class SignalingClient {
       onSessionStop?: (payload: unknown) => void;
       onPairingInvitation?: (payload: unknown) => void;
       onPairingAccepted?: (payload: unknown) => void;
+      onDeviceRevoked?: (payload: unknown) => void;
     },
   ): void {
     this.disconnect();
@@ -55,6 +56,7 @@ export class SignalingClient {
     s.on('session:stop', (p) => handlers.onSessionStop?.(p));
     s.on('pairing:invitation', (p) => handlers.onPairingInvitation?.(p));
     s.on('pairing:accepted', (p) => handlers.onPairingAccepted?.(p));
+    s.on('device:revoked', (p) => handlers.onDeviceRevoked?.(p));
 
     this.socket = s;
   }

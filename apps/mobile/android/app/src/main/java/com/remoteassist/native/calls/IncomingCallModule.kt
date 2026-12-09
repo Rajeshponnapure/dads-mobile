@@ -52,9 +52,21 @@ class IncomingCallModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun consumePendingCallAction(promise: Promise) {
         val pending = synchronized(lock) {
-            val copy = pendingAction
+            val prefs = reactContext.getSharedPreferences("remote_assist_call", Context.MODE_PRIVATE)
+            var resolved = pendingAction
             pendingAction = null
-            copy
+            if (resolved == null) {
+                val action = prefs.getString("action", null)
+                val callId = prefs.getString("callId", null)
+                val callerName = prefs.getString("callerName", null) ?: "Trusted Contact"
+                val callType = prefs.getString("callType", null) ?: "audio"
+                val recordedAt = prefs.getLong("recordedAt", 0L)
+                if (action != null && callId != null && System.currentTimeMillis() - recordedAt < 50_000L) {
+                    resolved = PendingCallAction(action, callId, callerName, callType)
+                }
+            }
+            prefs.edit().clear().apply()
+            resolved
         }
         if (pending == null) {
             promise.resolve(null)
@@ -124,10 +136,24 @@ class IncomingCallModule(private val reactContext: ReactApplicationContext) :
         @Volatile
         private var instance: IncomingCallModule? = null
 
-        fun recordNativeAction(action: String, callId: String, callerName: String, callType: String) {
+        fun recordNativeAction(
+            action: String,
+            callId: String,
+            callerName: String,
+            callType: String,
+            context: Context? = null
+        ) {
             val data = PendingCallAction(action, callId, callerName, callType)
             synchronized(lock) {
                 pendingAction = data
+                context?.getSharedPreferences("remote_assist_call", Context.MODE_PRIVATE)
+                    ?.edit()
+                    ?.putString("action", action)
+                    ?.putString("callId", callId)
+                    ?.putString("callerName", callerName)
+                    ?.putString("callType", callType)
+                    ?.putLong("recordedAt", System.currentTimeMillis())
+                    ?.apply()
             }
             instance?.emitAction(data)
         }

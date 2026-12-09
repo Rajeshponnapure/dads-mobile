@@ -170,11 +170,26 @@ export class ApiClient {
   }
 
   getCallHistory() {
-    return this.request<{ calls: CallRecord[] }>('GET', '/v1/calls/history');
+    return this.request<{ calls: CallRecord[]; peerNames?: Record<string, string> }>('GET', '/v1/calls/history');
   }
 
   getActiveCalls() {
-    return this.request<{ calls: CallRecord[] }>('GET', '/v1/calls/active');
+    return this.request<{ calls: CallRecord[]; iceServers?: TurnIceServerConfig[] }>('GET', '/v1/calls/active');
+  }
+
+  getCall(callId: string) {
+    return this.request<{ call: CallRecord; iceServers?: TurnIceServerConfig[] }>(
+      'GET',
+      `/v1/calls/${encodeURIComponent(callId)}`,
+    );
+  }
+
+  getPendingRemoteRequests() {
+    return this.request<{ requests: RemoteAccessRequest[] }>('GET', '/v1/remote-requests/pending');
+  }
+
+  getActiveSessions() {
+    return this.request<{ sessions: RemoteSessionRecord[] }>('GET', '/v1/sessions/active');
   }
 
   createRemoteRequest(payload: {
@@ -220,7 +235,10 @@ export class ApiClient {
   }
 
   getSessionHistory() {
-    return this.request<{ sessions: RemoteSessionRecord[] }>('GET', '/v1/sessions/history');
+    return this.request<{ sessions: RemoteSessionRecord[]; peerNames?: Record<string, string> }>(
+      'GET',
+      '/v1/sessions/history',
+    );
   }
 
   blockUser(targetUserId: string) {

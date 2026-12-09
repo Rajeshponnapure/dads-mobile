@@ -64,10 +64,12 @@ export interface AppState {
   activeSession: RemoteSessionRecord | null;
   accessibilityConnected: boolean;
   protectedContentDetected: boolean;
+  controlStatusMessage: string | null;
   setPendingRemoteRequest: (req: RemoteAccessRequest | null) => void;
   setActiveSession: (session: RemoteSessionRecord | null) => void;
   setAccessibilityConnected: (connected: boolean) => void;
   setProtectedContentDetected: (detected: boolean) => void;
+  setControlStatusMessage: (msg: string | null) => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -125,8 +127,10 @@ export const useAppStore = create<AppState>((set) => ({
   activeSession: null,
   accessibilityConnected: false,
   protectedContentDetected: false,
+  controlStatusMessage: null,
   setPendingRemoteRequest: (pendingRemoteRequest) => set({ pendingRemoteRequest }),
   setActiveSession: (activeSession) => set({ activeSession }),
   setAccessibilityConnected: (accessibilityConnected) => set({ accessibilityConnected }),
   setProtectedContentDetected: (protectedContentDetected) => set({ protectedContentDetected }),
+  setControlStatusMessage: (controlStatusMessage) => set({ controlStatusMessage }),
 }));

@@ -195,7 +195,7 @@ class IncomingCallActivity : Activity() {
 
     private fun handleUserDecision(action: String, callId: String, callerName: String, callType: String) {
         IncomingCallRingingManager.stopIncomingCall(this)
-        IncomingCallModule.recordNativeAction(action, callId, callerName, callType)
+        IncomingCallModule.recordNativeAction(action, callId, callerName, callType, applicationContext)
 
         if (action == "ACCEPT") {
             val mainIntent = Intent(this, MainActivity::class.java).apply {

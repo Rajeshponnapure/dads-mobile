@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { CallRecord, CallType, PublicUserSummary } from '@remote-assist/shared-types';
 import {
   AppButton,
@@ -11,6 +11,8 @@ import {
   useTheme,
 } from '../components/UI';
 import { useAppStore } from '../state/useAppStore';
+import { requestEssentialCallPermissions } from '../services/RuntimePermissions';
+import { DeviceCapabilitiesBridge } from '../native/NativeModules';
 import type { ApiClient } from '../services/ApiClient';
 
 export function HomeDashboardScreen({
@@ -104,6 +106,31 @@ export function HomeDashboardScreen({
           </TouchableOpacity>
         )}
       </Card>
+
+      {/* Quick Native Permission Prompt Banner when critical permissions are missing (BUG-007) */}
+      {capabilities && (!capabilities.micPermissionGranted || !capabilities.notificationPermissionGranted) && (
+        <Card style={{ ...styles.alertCard, borderColor: theme.colors.warning }}>
+          <Text style={[styles.subheading, { color: theme.colors.warning }]}>
+            Allow Call & Notification Permissions
+          </Text>
+          <Text style={{ color: theme.colors.textSecondary }}>
+            Grant Microphone and Notification permissions using Android's native system dialog so incoming calls ring and work immediately.
+          </Text>
+          <AppButton
+            title="Allow Permissions Now"
+            onPress={async () => {
+              const res = await requestEssentialCallPermissions();
+              await onRefresh();
+              if (res.mic === 'NEVER_ASK_AGAIN' || res.notifications === 'NEVER_ASK_AGAIN') {
+                Alert.alert('Open Settings', 'Some permissions were permanently denied. Allow them in Android Settings.', [
+                  { text: 'Open Settings', onPress: () => DeviceCapabilitiesBridge.openAppDetailsSettings() },
+                  { text: 'Cancel', style: 'cancel' },
+                ]);
+              }
+            }}
+          />
+        </Card>
+      )}
 
       {/* Pending Invitations Alert */}
       {incomingInvitations.length > 0 && (
@@ -405,10 +432,12 @@ export function TrustedContactsAndDevicesScreen({
   api,
   mode,
   onRefresh,
+  onDeviceRevoked,
 }: {
   api: ApiClient;
   mode: 'contacts' | 'devices';
   onRefresh: () => Promise<void>;
+  onDeviceRevoked?: (deviceId: string) => Promise<void> | void;
 }) {
   const theme = useTheme();
   const relationships = useAppStore((s) => s.relationships);
@@ -416,36 +445,73 @@ export function TrustedContactsAndDevicesScreen({
   const currentDeviceId = useAppStore((s) => s.deviceId);
   const [reportTarget, setReportTarget] = useState<string | null>(null);
   const [reportDesc, setReportDesc] = useState('');
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+
+  const confirmAndRevokeDevice = (targetId: string, label: string, isCurrentPhone: boolean) => {
+    Alert.alert(
+      isCurrentPhone ? 'Revoke This Phone?' : 'Revoke Device?',
+      isCurrentPhone
+        ? 'Revoking this phone will immediately end all active calls/sessions and sign this device out.'
+        : `Revoking "${label}" will disconnect it immediately and block future access until re-paired.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Revoke Device',
+          style: 'destructive',
+          onPress: async () => {
+            setRevokingId(targetId);
+            try {
+              await api.revokeDevice(targetId);
+              if (onDeviceRevoked) {
+                await onDeviceRevoked(targetId);
+              } else if (!isCurrentPhone) {
+                await onRefresh();
+              }
+            } catch (e) {
+              Alert.alert('Revoke Failed', e instanceof Error ? e.message : 'Could not revoke device.');
+            } finally {
+              setRevokingId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   if (mode === 'devices') {
     return (
       <ScreenContainer>
         <Card>
           <Text style={[styles.heading, { color: theme.colors.text }]}>Registered Devices</Text>
-          {devices.map((d) => (
-            <View key={d.deviceId} style={[styles.contactRow, { borderColor: theme.colors.border }]}>
-              <View style={styles.flex}>
-                <Text style={[styles.contactName, { color: theme.colors.text }]}>
-                  {d.deviceName} {d.deviceId === currentDeviceId ? '(This Phone)' : ''}
-                </Text>
-                <Text style={{ color: theme.colors.textSecondary }}>
-                  {d.manufacturer} {d.model} • Android {d.androidVersion} (API {d.apiLevel})
-                </Text>
-                <StatusBadge label={d.revokedAt ? 'Revoked' : 'Active'} tone={d.revokedAt ? 'error' : 'success'} />
-              </View>
-              {!d.revokedAt && (
-                <AppButton
-                  title="Revoke"
-                  variant="danger"
-                  compact
-                  onPress={async () => {
-                    await api.revokeDevice(d.deviceId);
-                    await onRefresh();
-                  }}
-                />
-              )}
-            </View>
-          ))}
+          {devices.length === 0 ? (
+            <Text style={{ color: theme.colors.textSecondary }}>No registered devices found.</Text>
+          ) : (
+            devices.map((d) => {
+              const isCurrent = d.deviceId === currentDeviceId;
+              return (
+                <View key={d.deviceId} style={[styles.contactRow, { borderColor: theme.colors.border }]}>
+                  <View style={styles.flex}>
+                    <Text style={[styles.contactName, { color: theme.colors.text }]}>
+                      {d.deviceName} {isCurrent ? '(This Phone)' : ''}
+                    </Text>
+                    <Text style={{ color: theme.colors.textSecondary }}>
+                      {d.manufacturer} {d.model} • Android {d.androidVersion} (API {d.apiLevel})
+                    </Text>
+                    <StatusBadge label={d.revokedAt ? 'Revoked' : 'Active'} tone={d.revokedAt ? 'error' : 'success'} />
+                  </View>
+                  {!d.revokedAt && (
+                    <AppButton
+                      title="Revoke"
+                      variant="danger"
+                      compact
+                      loading={revokingId === d.deviceId}
+                      onPress={() => confirmAndRevokeDevice(d.deviceId, d.deviceName, isCurrent)}
+                    />
+                  )}
+                </View>
+              );
+            })
+          )}
         </Card>
       </ScreenContainer>
     );

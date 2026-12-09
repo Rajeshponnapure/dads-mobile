@@ -180,8 +180,14 @@ export class SignalingGateway {
     if (!sockets) return;
     for (const s of sockets) {
       if ((s.data as SocketMeta).deviceId === deviceId) {
-        s.disconnect(true);
+        s.emit('device:revoked', { deviceId, reason: 'DEVICE_REVOKED' });
+        sockets.delete(s);
+        setTimeout(() => s.disconnect(true), 80);
       }
+    }
+    if (sockets.size === 0) {
+      this.userSockets.delete(userId);
+      this.broadcastPresence(userId, false).catch(() => undefined);
     }
   }
 

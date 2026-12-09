@@ -27,3 +27,10 @@ test('mapTouchToNormalizedScreen accounts for portrait video letterboxing inside
   const rightEdgeOfVideo = mapTouchToNormalizedScreen(300, 400, 400, 400, 1080, 2160);
   expect(rightEdgeOfVideo).toEqual({ x: 1, y: 1 });
 });
+
+test('Store tracks control feedback and peer presence updates cleanly', () => {
+  useAppStore.getState().setControlStatusMessage('Gesture delivered');
+  expect(useAppStore.getState().controlStatusMessage).toBe('Gesture delivered');
+  useAppStore.getState().setControlStatusMessage(null);
+  expect(useAppStore.getState().controlStatusMessage).toBeNull();
+});

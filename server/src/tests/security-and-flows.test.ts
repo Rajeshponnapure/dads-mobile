@@ -287,3 +287,176 @@ test('TURN service supports managed TURN username/credential configuration', () 
   assert.equal(ice[1]?.credential, 'test_turn_pass');
   assert.equal(ice[1]?.urls.length, 2);
 });
+
+test('BUG-006/008/009/012: History enrichment, pending request & active session recovery, stale ring expiry, and device revocation termination', async () => {
+  const { app, store, notifications } = await createTestHarness();
+
+  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_alice' } });
+  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_bob' } });
+  await app.inject({
+    method: 'PUT',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { displayName: 'Dad Phone', publicHandle: 'dad_phone', discoverable: false },
+  });
+
+  await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { deviceId: 'dev_alice_2', deviceName: 'Alice Pixel', pushToken: 'fcm_a2', capabilityProfile: sampleCapabilities },
+  });
+  await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { deviceId: 'dev_bob_2', deviceName: 'Dad Redmi', pushToken: 'fcm_b2', capabilityProfile: sampleCapabilities },
+  });
+
+  // Pair via one-time code
+  const inv = (
+    await app.inject({
+      method: 'POST',
+      url: '/v1/pairing/invitations',
+      headers: { authorization: 'Bearer tok_alice' },
+      payload: { issuerDeviceId: 'dev_alice_2', mode: 'ONE_TIME_CODE' },
+    })
+  ).json();
+  await app.inject({
+    method: 'POST',
+    url: '/v1/pairing/redeem-code',
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { code: inv.oneTimeCode, deviceId: 'dev_bob_2' },
+  });
+
+  // Stale RINGING call (> 60s old) must auto-expire to MISSED rather than blocking future calls with BUSY
+  await store.saveCall({
+    callId: 'call_stale_1',
+    callType: 'audio',
+    callerId: 'user_alice',
+    calleeId: 'user_bob',
+    callerDeviceId: 'dev_alice_2',
+    calleeDeviceId: null,
+    state: 'RINGING',
+    createdAt: new Date(Date.now() - 90_000).toISOString(),
+    acceptedAt: null,
+    connectedAt: null,
+    endedAt: null,
+    terminationReason: null,
+  });
+
+  const videoCallRes = await app.inject({
+    method: 'POST',
+    url: '/v1/calls',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { calleeId: 'user_bob', callerDeviceId: 'dev_alice_2', callType: 'video', idempotencyKey: 'idem_vid_1' },
+  });
+  assert.equal(videoCallRes.statusCode, 201);
+  const videoCall = videoCallRes.json().call;
+  assert.equal(videoCall.state, 'RINGING');
+  assert.equal((await store.getCall('call_stale_1'))?.state, 'MISSED');
+
+  await app.inject({
+    method: 'POST',
+    url: `/v1/calls/${videoCall.callId}/respond`,
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { decision: 'ACCEPT', calleeDeviceId: 'dev_bob_2', idempotencyKey: 'idem_acc_vid_1' },
+  });
+
+  // Verify single-call lookup (BUG-012)
+  const getCallRes = await app.inject({
+    method: 'GET',
+    url: `/v1/calls/${videoCall.callId}`,
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  assert.equal(getCallRes.statusCode, 200);
+  assert.equal(getCallRes.json().call.state, 'ACCEPTED');
+
+  // Create remote request -> dispatches FCM REMOTE_REQUEST & shows up in pending endpoint (BUG-006)
+  const reqRes = await app.inject({
+    method: 'POST',
+    url: '/v1/remote-requests',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: {
+      callId: videoCall.callId,
+      requesterDeviceId: 'dev_alice_2',
+      targetUserId: 'user_bob',
+      targetDeviceId: 'dev_bob_2',
+      requestedCapabilities: ['screen_share', 'remote_control'],
+      idempotencyKey: 'idem_rreq_2',
+    },
+  });
+  assert.equal(reqRes.statusCode, 201);
+  assert.ok(notifications.dispatched.some((n) => n.payload.type === 'REMOTE_REQUEST'));
+
+  const pendingRes = await app.inject({
+    method: 'GET',
+    url: '/v1/remote-requests/pending',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
+  assert.equal(pendingRes.statusCode, 200);
+  assert.equal(pendingRes.json().requests.length, 1);
+
+  const reqObj = reqRes.json().request;
+  await app.inject({
+    method: 'POST',
+    url: `/v1/remote-requests/${reqObj.requestId}/respond`,
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: {
+      decision: 'APPROVE',
+      targetDeviceId: 'dev_bob_2',
+      approvedCapabilities: ['screen_share', 'remote_control'],
+      nonce: reqObj.nonce,
+    },
+  });
+
+  // Active session recovery (BUG-012)
+  const activeSessRes = await app.inject({
+    method: 'GET',
+    url: '/v1/sessions/active',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  assert.equal(activeSessRes.statusCode, 200);
+  assert.equal(activeSessRes.json().sessions.length, 1);
+
+  // History endpoints return records + peerNames (BUG-008)
+  const callHistoryRes = await app.inject({
+    method: 'GET',
+    url: '/v1/calls/history',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  assert.equal(callHistoryRes.statusCode, 200);
+  assert.equal(callHistoryRes.json().peerNames.user_bob, 'Dad Phone');
+  assert.ok(callHistoryRes.json().calls.length >= 2);
+
+  const sessHistoryRes = await app.inject({
+    method: 'GET',
+    url: '/v1/sessions/history',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  assert.equal(sessHistoryRes.statusCode, 200);
+  assert.equal(sessHistoryRes.json().peerNames.user_bob, 'Dad Phone');
+  assert.equal(sessHistoryRes.json().sessions.length, 1);
+
+  // Revoking Bob's device immediately terminates active call, active session, clears pushToken, and blocks API (BUG-009)
+  const revokeRes = await app.inject({
+    method: 'POST',
+    url: '/v1/devices/dev_bob_2/revoke',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
+  assert.equal(revokeRes.statusCode, 200);
+  assert.equal((await store.getDevice('user_bob', 'dev_bob_2'))?.pushToken, null);
+  assert.equal((await store.getCall(videoCall.callId))?.state, 'ENDED');
+  assert.equal((await store.getCall(videoCall.callId))?.terminationReason, 'DEVICE_REVOKED');
+  assert.equal((await store.getRemoteSession(activeSessRes.json().sessions[0].sessionId))?.status, 'REVOKED');
+
+  const blockedAfterRevoke = await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob', 'x-device-id': 'dev_bob_2' },
+  });
+  assert.equal(blockedAfterRevoke.statusCode, 403);
+  assert.equal(blockedAfterRevoke.json().error, 'DEVICE_REVOKED');
+
+  await app.close();
+});

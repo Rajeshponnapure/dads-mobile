@@ -158,7 +158,9 @@ export function CallScreen({
               <Text style={[styles.heading, { color: theme.colors.text }]}>{peerDisplayName}</Text>
               <Text style={{ color: theme.colors.textSecondary }}>
                 {callTypeLabel} • {formatDuration(elapsedSec)} • {connectionState}
-                {telemetry ? ` • ${telemetry.rttMs}ms` : ''}
+                {telemetry
+                  ? ` • ${telemetry.rttMs}ms${telemetry.audioInBytes > 0 && telemetry.audioOutBytes > 0 ? ' • 2-Way Audio' : ''}`
+                  : ''}
               </Text>
             </View>
           </View>

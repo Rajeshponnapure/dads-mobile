@@ -10,8 +10,34 @@ export interface CallRouteDeps extends RouteDeps {
   notifications: NotificationSender;
 }
 
+const RING_TIMEOUT_MS = 60_000;
+
 export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDeps): Promise<void> {
   const { store, audit, env, signaling, notifications, authenticate } = deps;
+
+  async function expireStaleRingingCalls(userId: string): Promise<CallRecord[]> {
+    const active = await store.listActiveCallsForUser(userId);
+    const stillActive: CallRecord[] = [];
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    for (const c of active) {
+      const ageMs = nowMs - new Date(c.createdAt).getTime();
+      if (c.state === 'RINGING' && ageMs > RING_TIMEOUT_MS) {
+        const missed: CallRecord = {
+          ...c,
+          state: 'MISSED',
+          endedAt: nowIso,
+          terminationReason: 'RING_TIMEOUT',
+        };
+        await store.saveCall(missed);
+        signaling.emitToUser(c.callerId, 'call:end', { call: missed });
+        signaling.emitToUser(c.calleeId, 'call:end', { call: missed });
+      } else {
+        stillActive.push(c);
+      }
+    }
+    return stillActive;
+  }
 
   app.post('/v1/calls', { preHandler: authenticate as never }, async (req, reply) => {
     const parsed = CreateCallSchema.safeParse(req.body);
@@ -47,8 +73,8 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
       return reply.code(404).send({ error: 'UNREACHABLE', message: 'Recipient unavailable' });
     }
 
-    // Busy check
-    const calleeActive = await store.listActiveCallsForUser(calleeId);
+    // Busy check (expire any stale uncleaned RINGING calls older than 60s first)
+    const calleeActive = await expireStaleRingingCalls(calleeId);
     if (calleeActive.length > 0) {
       const busyCall: CallRecord = {
         callId: `call_${randomUUID()}`,
@@ -172,6 +198,20 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     signaling.emitToUser(call.callerId, targetState === 'ACCEPTED' ? 'call:accept' : 'call:reject', {
       call: updated,
     });
+    signaling.emitToUser(call.calleeId, targetState === 'ACCEPTED' ? 'call:accept' : 'call:reject', {
+      call: updated,
+    });
+
+    // Ensure other devices or native ringers for callee stop immediately upon decision
+    const calleeDevices = await store.listUserDevices(call.calleeId);
+    const pushTokens = calleeDevices
+      .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+      .map((d) => d.pushToken as string);
+    if (pushTokens.length > 0) {
+      await notifications
+        .sendToTokens(pushTokens, { type: 'CALL_CANCELLED', callId: call.callId })
+        .catch(() => undefined);
+    }
 
     return {
       call: updated,
@@ -260,12 +300,34 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
   });
 
   app.get('/v1/calls/history', { preHandler: authenticate as never }, async (req) => {
-    const calls = await store.listCallHistoryForUser(req.authUser!.uid, 50);
-    return { calls };
+    const uid = req.authUser!.uid;
+    const calls = await store.listCallHistoryForUser(uid, 50);
+    const peerIds = Array.from(new Set(calls.map((c) => (c.callerId === uid ? c.calleeId : c.callerId))));
+    const peerNames: Record<string, string> = {};
+    await Promise.all(
+      peerIds.map(async (pid) => {
+        const u = await store.getUser(pid);
+        if (u) peerNames[pid] = u.displayName;
+      }),
+    );
+    return { calls, peerNames };
   });
 
   app.get('/v1/calls/active', { preHandler: authenticate as never }, async (req) => {
-    const calls = await store.listActiveCallsForUser(req.authUser!.uid);
-    return { calls };
+    const calls = await expireStaleRingingCalls(req.authUser!.uid);
+    return { calls, iceServers: calls.length > 0 ? generateIceServers(req.authUser!.uid, env) : [] };
+  });
+
+  app.get('/v1/calls/:id', { preHandler: authenticate as never }, async (req, reply) => {
+    const uid = req.authUser!.uid;
+    const { id } = req.params as { id: string };
+    const call = await store.getCall(id);
+    if (!call || (call.callerId !== uid && call.calleeId !== uid)) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Call not found' });
+    }
+    return {
+      call,
+      iceServers: call.endedAt === null ? generateIceServers(uid, env) : [],
+    };
   });
 }

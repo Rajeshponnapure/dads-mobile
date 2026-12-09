@@ -21,14 +21,14 @@ class IncomingCallActionReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             ACTION_ACCEPT -> {
-                IncomingCallModule.recordNativeAction("ACCEPT", callId, callerName, callType)
+                IncomingCallModule.recordNativeAction("ACCEPT", callId, callerName, callType, context.applicationContext)
                 val openMain = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
                 context.startActivity(openMain)
             }
             ACTION_DECLINE -> {
-                IncomingCallModule.recordNativeAction("REJECT", callId, callerName, callType)
+                IncomingCallModule.recordNativeAction("REJECT", callId, callerName, callType, context.applicationContext)
             }
         }
     }

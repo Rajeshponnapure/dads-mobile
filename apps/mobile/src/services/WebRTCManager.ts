@@ -15,6 +15,8 @@ export interface MediaTelemetry {
   packetLossPct: number;
   videoBitrateKbps: number;
   videoFps: number;
+  audioInBytes: number;
+  audioOutBytes: number;
   candidateType: 'direct' | 'relay' | 'unknown';
 }
 
@@ -32,7 +34,8 @@ export class WebRTCManager {
   private cameraSender: ReturnType<RTCPeerConnection['addTrack']> | null = null;
   private localScreenStream: MediaStream | null = null;
   private screenSender: ReturnType<RTCPeerConnection['addTrack']> | null = null;
-  private remoteStream: MediaStream | null = null;
+  private remoteAudioTrack: { kind?: string; enabled?: boolean; id?: string } | null = null;
+  private remoteVideoStream: MediaStream | null = null;
   private controlChannel: ReturnType<RTCPeerConnection['createDataChannel']> | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private currentQualityTier: VideoQualityTier = 'HIGH_720P';
@@ -40,6 +43,10 @@ export class WebRTCManager {
   private activeSessionId: string | null = null;
   private controlConsentActive = false;
   private outgoingSeq = 0;
+  private sessionClockOffsetMs: number | null = null;
+  private isPolite = false;
+  private makingOffer = false;
+  private offerChain: Promise<void> = Promise.resolve();
   private pendingOffer: { callId: string; sdp: string } | null = null;
   private pendingIceCandidates: Array<{
     candidate: string;
@@ -56,16 +63,23 @@ export class WebRTCManager {
       onScreenShareEndedBySystem: () => void;
       onTelemetry: (telemetry: MediaTelemetry, tier: VideoQualityTier) => void;
       onControlCommandRejected: (reason: string) => void;
+      onControlFeedback?: (ok: boolean, error?: string) => void;
     },
   ) {}
+
+  hasRemoteAudioTrack(): boolean {
+    return Boolean(this.remoteAudioTrack);
+  }
 
   async initPeerConnection(
     callId: string,
     iceServers: TurnIceServerConfig[],
     withVideo = false,
+    isInitiator = false,
   ): Promise<void> {
     await this.cleanupAll();
     this.activeCallId = callId;
+    this.isPolite = !isInitiator;
 
     const pc = new RTCPeerConnection({
       iceServers: iceServers.map((s) => ({
@@ -93,11 +107,50 @@ export class WebRTCManager {
       this.callbacks.onConnectionStateChange(state);
     };
 
-    (pc as unknown as { ontrack: (e: { streams: MediaStream[] }) => void }).ontrack = (event) => {
-      const stream = event.streams[0];
-      if (stream) {
-        this.remoteStream = stream;
-        this.callbacks.onRemoteStream(stream);
+    (pc as unknown as {
+      ontrack: (e: {
+        track?: {
+          kind?: string;
+          id?: string;
+          enabled?: boolean;
+          onended?: () => void;
+          onunmute?: () => void;
+        };
+        streams?: MediaStream[];
+      }) => void;
+    }).ontrack = (event) => {
+      const track = event.track;
+      const incomingStream = event.streams?.[0];
+
+      if (track?.kind === 'audio') {
+        track.enabled = true;
+        this.remoteAudioTrack = track;
+        return;
+      }
+
+      if (track?.kind === 'video') {
+        // Construct a fresh MediaStream carrying this video track so RTCView rebinds cleanly
+        // even when streams[] is empty in Unified Plan renegotiations.
+        const tracksToWrap = [track] as unknown as ConstructorParameters<typeof MediaStream>[0];
+        const freshVideoStream = new MediaStream(tracksToWrap);
+        this.remoteVideoStream = freshVideoStream;
+        this.callbacks.onRemoteStream(freshVideoStream);
+
+        track.onended = () => {
+          if (this.remoteVideoStream === freshVideoStream) {
+            this.remoteVideoStream = null;
+            this.callbacks.onRemoteStream(null);
+          }
+        };
+        track.onunmute = () => {
+          this.callbacks.onRemoteStream(freshVideoStream);
+        };
+        return;
+      }
+
+      if (incomingStream) {
+        this.remoteVideoStream = incomingStream;
+        this.callbacks.onRemoteStream(incomingStream);
       }
     };
 
@@ -117,7 +170,15 @@ export class WebRTCManager {
     });
     this.localAudioStream = audioStream;
     for (const track of audioStream.getAudioTracks()) {
+      track.enabled = true;
       pc.addTrack(track, audioStream);
+    }
+
+    // Pre-create DataChannel on initiator so SCTP m=application is negotiated in Offer #1.
+    // Control gestures remain fail-closed until session consent is explicitly granted.
+    if (isInitiator) {
+      const preChannel = pc.createDataChannel('remote-control', { ordered: true });
+      this.attachDataChannelListeners(preChannel);
     }
 
     if (withVideo) {
@@ -207,19 +268,35 @@ export class WebRTCManager {
   }
 
   async createAndSendOffer(callId: string): Promise<void> {
-    if (!this.pc) return;
-    const offer = await this.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
-    await this.pc.setLocalDescription(offer);
-    this.signaling.emit('rtc:offer', {
-      callId,
-      sdp: offer.sdp,
-      type: 'offer',
-    });
+    this.offerChain = this.offerChain
+      .then(async () => {
+        if (!this.pc || this.activeCallId !== callId) return;
+        this.makingOffer = true;
+        try {
+          const offer = await this.pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+          await this.pc.setLocalDescription(offer);
+          this.signaling.emit('rtc:offer', {
+            callId,
+            sdp: offer.sdp,
+            type: 'offer',
+          });
+        } finally {
+          this.makingOffer = false;
+        }
+      })
+      .catch(() => undefined);
+    return this.offerChain;
   }
 
   async handleRemoteOffer(callId: string, sdp: string): Promise<void> {
     if (!this.pc) {
       this.pendingOffer = { callId, sdp };
+      return;
+    }
+    const pcState = (this.pc as unknown as { signalingState?: string }).signalingState ?? 'stable';
+    const offerCollision = this.makingOffer || pcState !== 'stable';
+    if (offerCollision && !this.isPolite) {
+      // Impolite peer discards colliding offer; polite peer applies implicit rollback cleanly
       return;
     }
     await this.pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp }));
@@ -314,7 +391,8 @@ export class WebRTCManager {
     return true;
   }
 
-  async stopScreenShare(): Promise<void> {
+  async stopScreenShare(renegotiate = false): Promise<void> {
+    const hadScreen = Boolean(this.screenSender || this.localScreenStream);
     if (this.pc && this.screenSender) {
       try {
         this.pc.removeTrack(this.screenSender);
@@ -330,35 +408,37 @@ export class WebRTCManager {
       this.localScreenStream.release();
       this.localScreenStream = null;
     }
-    if (this.activeCallId) {
+    if (this.activeCallId && hadScreen) {
       this.signaling.emit('rtc:media-meta', { callId: this.activeCallId, videoKind: 'none' });
+      if (renegotiate && this.pc) {
+        await this.createAndSendOffer(this.activeCallId);
+      }
     }
     await this.disableRemoteControl();
   }
 
-  openControlDataChannel(sessionId: string): void {
-    if (!this.pc) return;
+  async openControlDataChannel(sessionId: string): Promise<void> {
+    if (!this.pc || !this.activeCallId) return;
     this.activeSessionId = sessionId;
     this.outgoingSeq = 0;
+    const readyState = (this.controlChannel as unknown as { readyState?: string } | null)?.readyState;
+    if (this.controlChannel && (readyState === 'open' || readyState === 'connecting')) {
+      return;
+    }
     const ch = this.pc.createDataChannel('remote-control', { ordered: true });
     this.attachDataChannelListeners(ch);
+    await this.createAndSendOffer(this.activeCallId);
   }
 
   setReceiverControlConsent(sessionId: string | null, enabled: boolean): void {
     this.activeSessionId = sessionId;
     this.controlConsentActive = enabled;
+    this.sessionClockOffsetMs = null;
   }
 
   async disableRemoteControl(): Promise<void> {
     this.controlConsentActive = false;
-    if (this.controlChannel) {
-      try {
-        this.controlChannel.close();
-      } catch {
-        // ignore
-      }
-      this.controlChannel = null;
-    }
+    this.sessionClockOffsetMs = null;
   }
 
   sendControlGesture(
@@ -371,6 +451,7 @@ export class WebRTCManager {
     scaleDirection?: 'in' | 'out',
   ): boolean {
     if (!this.controlChannel || (this.controlChannel as unknown as { readyState?: string }).readyState !== 'open') {
+      this.callbacks.onControlFeedback?.(false, 'Control channel is still connecting. Please wait a second.');
       return false;
     }
     this.outgoingSeq += 1;
@@ -393,24 +474,49 @@ export class WebRTCManager {
   private attachDataChannelListeners(ch: NonNullable<typeof this.controlChannel>): void {
     this.controlChannel = ch;
     (ch as unknown as { onmessage: (e: { data: string }) => void }).onmessage = async (event) => {
-      if (!this.controlConsentActive || !this.activeSessionId) {
-        this.callbacks.onControlCommandRejected('CONSENT_INACTIVE');
-        return;
-      }
       try {
-        const raw = JSON.parse(event.data) as unknown;
+        const raw = JSON.parse(event.data) as Record<string, unknown>;
+        if (raw && raw.kind === 'control-ack') {
+          this.callbacks.onControlFeedback?.(
+            Boolean(raw.ok),
+            typeof raw.error === 'string' ? raw.error : undefined,
+          );
+          return;
+        }
+        if (!this.controlConsentActive || !this.activeSessionId) {
+          this.callbacks.onControlCommandRejected('CONSENT_INACTIVE');
+          ch.send(JSON.stringify({ kind: 'control-ack', ok: false, error: 'CONSENT_INACTIVE' }));
+          return;
+        }
         const parsed = ControlCommandSchema.safeParse(raw);
         if (!parsed.success || parsed.data.sessionId !== this.activeSessionId) {
           this.callbacks.onControlCommandRejected('SCHEMA_OR_SESSION_MISMATCH');
           return;
         }
-        if (!isCommandFresh(parsed.data.ts, Date.now(), 3000)) {
+        const nowMs = Date.now();
+        if (this.sessionClockOffsetMs === null) {
+          const drift = nowMs - parsed.data.ts;
+          if (Math.abs(drift) > 300_000) {
+            this.callbacks.onControlCommandRejected('STALE_COMMAND');
+            ch.send(JSON.stringify({ kind: 'control-ack', seq: parsed.data.seq, ok: false, error: 'CLOCK_SKEW' }));
+            return;
+          }
+          this.sessionClockOffsetMs = drift;
+        }
+        if (!isCommandFresh(parsed.data.ts, nowMs - this.sessionClockOffsetMs, 5000)) {
           this.callbacks.onControlCommandRejected('STALE_COMMAND');
           return;
         }
         await RemoteControlBridge.dispatchRemoteGesture(parsed.data);
+        ch.send(JSON.stringify({ kind: 'control-ack', seq: parsed.data.seq, ok: true }));
       } catch (err) {
-        this.callbacks.onControlCommandRejected(err instanceof Error ? err.message : 'DISPATCH_ERROR');
+        const msg = err instanceof Error ? err.message : 'DISPATCH_ERROR';
+        this.callbacks.onControlCommandRejected(msg);
+        try {
+          ch.send(JSON.stringify({ kind: 'control-ack', ok: false, error: msg }));
+        } catch {
+          // ignore
+        }
       }
     };
   }
@@ -423,6 +529,8 @@ export class WebRTCManager {
         const stats = (await this.pc.getStats()) as unknown as Map<string, Record<string, unknown>>;
         let rttMs = 0;
         let packetLossPct = 0;
+        let audioInBytes = 0;
+        let audioOutBytes = 0;
         let candidateType: MediaTelemetry['candidateType'] = 'unknown';
 
         stats.forEach((report) => {
@@ -433,6 +541,12 @@ export class WebRTCManager {
           }
           if (report.type === 'remote-inbound-rtp' && typeof report.fractionLost === 'number') {
             packetLossPct = Math.round(report.fractionLost * 100);
+          }
+          if (report.type === 'inbound-rtp' && report.kind === 'audio' && typeof report.bytesReceived === 'number') {
+            audioInBytes = report.bytesReceived;
+          }
+          if (report.type === 'outbound-rtp' && report.kind === 'audio' && typeof report.bytesSent === 'number') {
+            audioOutBytes = report.bytesSent;
           }
           if (report.type === 'local-candidate' && typeof report.candidateType === 'string') {
             candidateType = report.candidateType === 'relay' ? 'relay' : 'direct';
@@ -459,7 +573,7 @@ export class WebRTCManager {
               : 320;
 
         this.callbacks.onTelemetry(
-          { rttMs, packetLossPct, videoBitrateKbps: bitrate, videoFps: fps, candidateType },
+          { rttMs, packetLossPct, videoBitrateKbps: bitrate, videoFps: fps, audioInBytes, audioOutBytes, candidateType },
           this.currentQualityTier,
         );
       } catch {
@@ -490,8 +604,17 @@ export class WebRTCManager {
       this.localAudioStream.release();
       this.localAudioStream = null;
     }
-    if (this.remoteStream) {
-      this.remoteStream = null;
+    if (this.controlChannel) {
+      try {
+        this.controlChannel.close();
+      } catch {
+        // ignore
+      }
+      this.controlChannel = null;
+    }
+    this.remoteAudioTrack = null;
+    if (this.remoteVideoStream) {
+      this.remoteVideoStream = null;
       this.callbacks.onRemoteStream(null);
     }
     if (this.pc) {
@@ -504,6 +627,9 @@ export class WebRTCManager {
     }
     this.activeCallId = null;
     this.activeSessionId = null;
+    this.sessionClockOffsetMs = null;
+    this.makingOffer = false;
+    this.isPolite = false;
     this.pendingOffer = null;
     this.pendingIceCandidates = [];
     await AudioRoutingBridge.stopCallAudio().catch(() => undefined);
