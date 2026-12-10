@@ -118,7 +118,12 @@ export class InMemoryDataStore implements DataStore {
     if (!q) return [];
     const results: UserProfile[] = [];
     for (const u of this.users.values()) {
-      if (u.userId === excludeUserId || !u.discoverable || u.status === 'DELETED' || u.status === 'SUSPENDED') {
+      if (
+        u.userId === excludeUserId ||
+        !u.discoverable ||
+        u.status === 'DELETED' ||
+        u.status === 'SUSPENDED'
+      ) {
         continue;
       }
       if (
@@ -218,10 +223,7 @@ export class InMemoryDataStore implements DataStore {
   }
 
   async isBlockedEitherWay(userA: string, userB: string): Promise<boolean> {
-    return (
-      this.blocks.has(`${userA}::${userB}`) ||
-      this.blocks.has(`${userB}::${userA}`)
-    );
+    return this.blocks.has(`${userA}::${userB}`) || this.blocks.has(`${userB}::${userA}`);
   }
 
   async removeBlock(blockerId: string, blockedUserId: string): Promise<void> {
@@ -258,7 +260,14 @@ export class InMemoryDataStore implements DataStore {
   }
 
   async listActiveCallsForUser(userId: string): Promise<CallRecord[]> {
-    const nonTerminal = new Set(['INITIATING', 'RINGING', 'ACCEPTED', 'CONNECTING', 'CONNECTED', 'RECONNECTING']);
+    const nonTerminal = new Set([
+      'INITIATING',
+      'RINGING',
+      'ACCEPTED',
+      'CONNECTING',
+      'CONNECTED',
+      'RECONNECTING',
+    ]);
     const out: CallRecord[] = [];
     for (const c of this.calls.values()) {
       if ((c.callerId === userId || c.calleeId === userId) && nonTerminal.has(c.state)) {
@@ -414,7 +423,12 @@ export class FirestoreDataStore implements DataStore {
   }
 
   async getDevice(userId: string, deviceId: string): Promise<DeviceRecord | null> {
-    const snap = await this.db.collection('users').doc(userId).collection('devices').doc(deviceId).get();
+    const snap = await this.db
+      .collection('users')
+      .doc(userId)
+      .collection('devices')
+      .doc(deviceId)
+      .get();
     return snap.exists ? (snap.data() as DeviceRecord) : null;
   }
 
@@ -499,8 +513,16 @@ export class FirestoreDataStore implements DataStore {
 
   async listActiveRelationshipsForUser(userId: string): Promise<TrustedRelationship[]> {
     const [s1, s2] = await Promise.all([
-      this.db.collection('relationships').where('requesterId', '==', userId).where('status', '==', 'ACTIVE').get(),
-      this.db.collection('relationships').where('recipientId', '==', userId).where('status', '==', 'ACTIVE').get(),
+      this.db
+        .collection('relationships')
+        .where('requesterId', '==', userId)
+        .where('status', '==', 'ACTIVE')
+        .get(),
+      this.db
+        .collection('relationships')
+        .where('recipientId', '==', userId)
+        .where('status', '==', 'ACTIVE')
+        .get(),
     ]);
     return [...s1.docs, ...s2.docs].map((d) => d.data() as TrustedRelationship);
   }
@@ -511,8 +533,18 @@ export class FirestoreDataStore implements DataStore {
 
   async isBlockedEitherWay(userA: string, userB: string): Promise<boolean> {
     const [s1, s2] = await Promise.all([
-      this.db.collection('blocks').where('blockerId', '==', userA).where('blockedUserId', '==', userB).limit(1).get(),
-      this.db.collection('blocks').where('blockerId', '==', userB).where('blockedUserId', '==', userA).limit(1).get(),
+      this.db
+        .collection('blocks')
+        .where('blockerId', '==', userA)
+        .where('blockedUserId', '==', userB)
+        .limit(1)
+        .get(),
+      this.db
+        .collection('blocks')
+        .where('blockerId', '==', userB)
+        .where('blockedUserId', '==', userA)
+        .limit(1)
+        .get(),
     ]);
     return !s1.empty || !s2.empty;
   }
@@ -556,10 +588,25 @@ export class FirestoreDataStore implements DataStore {
   }
 
   async listActiveCallsForUser(userId: string): Promise<CallRecord[]> {
-    const activeStates = ['INITIATING', 'RINGING', 'ACCEPTED', 'CONNECTING', 'CONNECTED', 'RECONNECTING'];
+    const activeStates = [
+      'INITIATING',
+      'RINGING',
+      'ACCEPTED',
+      'CONNECTING',
+      'CONNECTED',
+      'RECONNECTING',
+    ];
     const [s1, s2] = await Promise.all([
-      this.db.collection('calls').where('callerId', '==', userId).where('state', 'in', activeStates).get(),
-      this.db.collection('calls').where('calleeId', '==', userId).where('state', 'in', activeStates).get(),
+      this.db
+        .collection('calls')
+        .where('callerId', '==', userId)
+        .where('state', 'in', activeStates)
+        .get(),
+      this.db
+        .collection('calls')
+        .where('calleeId', '==', userId)
+        .where('state', 'in', activeStates)
+        .get(),
     ]);
     return [...s1.docs, ...s2.docs].map((d) => d.data() as CallRecord);
   }
@@ -612,8 +659,16 @@ export class FirestoreDataStore implements DataStore {
 
   async listActiveSessionsForUser(userId: string): Promise<RemoteSessionRecord[]> {
     const [s1, s2] = await Promise.all([
-      this.db.collection('remoteSessions').where('requesterId', '==', userId).where('status', '==', 'ACTIVE').get(),
-      this.db.collection('remoteSessions').where('targetUserId', '==', userId).where('status', '==', 'ACTIVE').get(),
+      this.db
+        .collection('remoteSessions')
+        .where('requesterId', '==', userId)
+        .where('status', '==', 'ACTIVE')
+        .get(),
+      this.db
+        .collection('remoteSessions')
+        .where('targetUserId', '==', userId)
+        .where('status', '==', 'ACTIVE')
+        .get(),
     ]);
     return [...s1.docs, ...s2.docs].map((d) => d.data() as RemoteSessionRecord);
   }
@@ -680,12 +735,20 @@ export class FirestoreDataStore implements DataStore {
     await Promise.all([
       deleteQueryDocs(this.db.collection('relationships').where('requesterId', '==', userId).get()),
       deleteQueryDocs(this.db.collection('relationships').where('recipientId', '==', userId).get()),
-      deleteQueryDocs(this.db.collection('pairingInvitations').where('issuerId', '==', userId).get()),
-      deleteQueryDocs(this.db.collection('pairingInvitations').where('targetUserId', '==', userId).get()),
+      deleteQueryDocs(
+        this.db.collection('pairingInvitations').where('issuerId', '==', userId).get(),
+      ),
+      deleteQueryDocs(
+        this.db.collection('pairingInvitations').where('targetUserId', '==', userId).get(),
+      ),
       deleteQueryDocs(this.db.collection('blocks').where('blockerId', '==', userId).get()),
       deleteQueryDocs(this.db.collection('blocks').where('blockedUserId', '==', userId).get()),
-      deleteQueryDocs(this.db.collection('remoteRequests').where('requesterId', '==', userId).get()),
-      deleteQueryDocs(this.db.collection('remoteRequests').where('targetUserId', '==', userId).get()),
+      deleteQueryDocs(
+        this.db.collection('remoteRequests').where('requesterId', '==', userId).get(),
+      ),
+      deleteQueryDocs(
+        this.db.collection('remoteRequests').where('targetUserId', '==', userId).get(),
+      ),
       deleteQueryDocs(this.db.collection('calls').where('callerId', '==', userId).get()),
       deleteQueryDocs(this.db.collection('calls').where('calleeId', '==', userId).get()),
       deleteQueryDocs(this.db.collection('abuseReports').where('reporterId', '==', userId).get()),

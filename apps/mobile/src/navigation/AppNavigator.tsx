@@ -1,10 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { BackHandler, Modal, StatusBar, StyleSheet, Text, ToastAndroid, TouchableOpacity, View } from 'react-native';
+import {
+  BackHandler,
+  Modal,
+  StatusBar,
+  StyleSheet,
+  Text,
+  ToastAndroid,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MediaStream } from 'react-native-webrtc';
 import type { CallType, ControlCommand } from '@remote-assist/shared-types';
 import { AppButton, Avatar, SafetyBanner, useTheme } from '../components/UI';
-import { AuthScreen, OnboardingScreen, PrivacyDisclosuresScreen, SplashScreen } from '../screens/OnboardingAuthScreens';
+import {
+  AuthScreen,
+  OnboardingScreen,
+  PrivacyDisclosuresScreen,
+  SplashScreen,
+} from '../screens/OnboardingAuthScreens';
 import {
   HomeDashboardScreen,
   PairingScreen,
@@ -104,24 +118,35 @@ export function AppNavigator({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'recovery'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'recovery'>(
+    'login',
+  );
   const [lastBackPress, setLastBackPress] = useState(0);
-  const activeCall = useAppStore((s) => s.activeCall);
-  const activeSession = useAppStore((s) => s.activeSession);
-  const pendingRemoteRequest = useAppStore((s) => s.pendingRemoteRequest);
-  const incomingInvitations = useAppStore((s) => s.incomingInvitations);
-  const deviceId = useAppStore((s) => s.deviceId);
+  const activeCall = useAppStore(s => s.activeCall);
+  const activeSession = useAppStore(s => s.activeSession);
+  const pendingRemoteRequest = useAppStore(s => s.pendingRemoteRequest);
+  const incomingInvitations = useAppStore(s => s.incomingInvitations);
+  const deviceId = useAppStore(s => s.deviceId);
   const [respondingInvId, setRespondingInvId] = useState<string | null>(null);
-  const isAuthFlow = ['Splash', 'Onboarding', 'Disclosures', 'Auth'].includes(route);
+  const isAuthFlow = ['Splash', 'Onboarding', 'Disclosures', 'Auth'].includes(
+    route,
+  );
   const isTabRoot = ['Home', 'Pairing', 'History', 'Settings'].includes(route);
   const showBack = !isAuthFlow && !isTabRoot;
-  const showBottomTabs = !isAuthFlow && route !== 'Call' && route !== 'RemoteViewer';
+  const showBottomTabs =
+    !isAuthFlow && route !== 'Call' && route !== 'RemoteViewer';
   const firstInvite =
-    !pendingRemoteRequest && !activeCall && !isAuthFlow && incomingInvitations.length > 0
+    !pendingRemoteRequest &&
+    !activeCall &&
+    !isAuthFlow &&
+    incomingInvitations.length > 0
       ? incomingInvitations[0]
       : null;
 
-  const respondInvitationModal = async (invId: string, decision: 'APPROVE' | 'REJECT') => {
+  const respondInvitationModal = async (
+    invId: string,
+    decision: 'APPROVE' | 'REJECT',
+  ) => {
     if (!deviceId) return;
     setRespondingInvId(invId);
     try {
@@ -155,7 +180,10 @@ export function AppNavigator({
           return false; // allow exit on explicit double-tap
         }
         setLastBackPress(now);
-        ToastAndroid.show("Press Back again to exit Dad's Mobile", ToastAndroid.SHORT);
+        ToastAndroid.show(
+          "Press Back again to exit Dad's Mobile",
+          ToastAndroid.SHORT,
+        );
         return true;
       }
       return false;
@@ -194,7 +222,11 @@ export function AppNavigator({
                 onPress={() => goBack()}
                 style={styles.backBtn}
               >
-                <Text style={[styles.backText, { color: theme.colors.primary }]}>← Back</Text>
+                <Text
+                  style={[styles.backText, { color: theme.colors.primary }]}
+                >
+                  ← Back
+                </Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.backPlaceholder} />
@@ -209,8 +241,12 @@ export function AppNavigator({
 
       <View style={styles.content}>
         {route === 'Splash' && <SplashScreen />}
-        {route === 'Onboarding' && <OnboardingScreen onContinue={() => navigate('Disclosures')} />}
-        {route === 'Disclosures' && <PrivacyDisclosuresScreen onAccept={() => navigate('Auth')} />}
+        {route === 'Onboarding' && (
+          <OnboardingScreen onContinue={() => navigate('Disclosures')} />
+        )}
+        {route === 'Disclosures' && (
+          <PrivacyDisclosuresScreen onAccept={() => navigate('Auth')} />
+        )}
         {route === 'Auth' && (
           <AuthScreen
             mode={authMode}
@@ -225,14 +261,20 @@ export function AppNavigator({
           <HomeDashboardScreen
             api={api}
             onStartCall={actions.startCall}
-            onNavigate={(screen) => navigate(screen as RouteName)}
+            onNavigate={screen => navigate(screen as RouteName)}
             onRefresh={actions.refreshAll}
           />
         )}
         {route === 'Discovery' && <UserDiscoveryScreen api={api} />}
-        {route === 'Pairing' && <PairingScreen api={api} onRefresh={actions.refreshAll} />}
+        {route === 'Pairing' && (
+          <PairingScreen api={api} onRefresh={actions.refreshAll} />
+        )}
         {route === 'Contacts' && (
-          <TrustedContactsAndDevicesScreen api={api} mode="contacts" onRefresh={actions.refreshAll} />
+          <TrustedContactsAndDevicesScreen
+            api={api}
+            mode="contacts"
+            onRefresh={actions.refreshAll}
+          />
         )}
         {route === 'Devices' && (
           <TrustedContactsAndDevicesScreen
@@ -273,12 +315,14 @@ export function AppNavigator({
         )}
         {route === 'History' && <HistoryScreen api={api} />}
         {route === 'Diagnostics' && (
-          <DiagnosticsAndPermissionsScreen onRefreshCapabilities={actions.refreshCapabilities} />
+          <DiagnosticsAndPermissionsScreen
+            onRefreshCapabilities={actions.refreshCapabilities}
+          />
         )}
         {route === 'Settings' && (
           <SettingsAndHelpScreen
             api={api}
-            onNavigate={(s) => navigate(s as RouteName)}
+            onNavigate={s => navigate(s as RouteName)}
             onSignedOut={() => navigate('Auth')}
             onProfileSaved={actions.refreshAll}
           />
@@ -296,7 +340,7 @@ export function AppNavigator({
             },
           ]}
         >
-          {TAB_ROUTES.map((t) => {
+          {TAB_ROUTES.map(t => {
             const active = route === t.route;
             return (
               <TouchableOpacity
@@ -306,19 +350,29 @@ export function AppNavigator({
                 onPress={() => navigate(t.route)}
                 style={[
                   styles.tabItem,
-                  active ? { backgroundColor: theme.colors.primarySoft } : undefined,
+                  active
+                    ? { backgroundColor: theme.colors.primarySoft }
+                    : undefined,
                 ]}
               >
                 <View
                   style={[
                     styles.tabIndicator,
-                    { backgroundColor: active ? theme.colors.primary : 'transparent' },
+                    {
+                      backgroundColor: active
+                        ? theme.colors.primary
+                        : 'transparent',
+                    },
                   ]}
                 />
                 <Text
                   style={[
                     styles.tabIcon,
-                    { color: active ? theme.colors.primary : theme.colors.textSecondary },
+                    {
+                      color: active
+                        ? theme.colors.primary
+                        : theme.colors.textSecondary,
+                    },
                   ]}
                 >
                   {t.icon}
@@ -326,7 +380,11 @@ export function AppNavigator({
                 <Text
                   style={[
                     styles.tabLabel,
-                    { color: active ? theme.colors.primary : theme.colors.textSecondary },
+                    {
+                      color: active
+                        ? theme.colors.primary
+                        : theme.colors.textSecondary,
+                    },
                   ]}
                 >
                   {t.label}
@@ -348,11 +406,24 @@ export function AppNavigator({
       >
         {pendingRemoteRequest && (
           <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.warning }]}>
+            <View
+              style={[
+                styles.modalCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.warning,
+                },
+              ]}
+            >
               <View style={styles.modalHeader}>
-                <Avatar name={pendingRemoteRequest.requesterDisplayName} size={48} />
+                <Avatar
+                  name={pendingRemoteRequest.requesterDisplayName}
+                  size={48}
+                />
                 <View style={styles.content}>
-                  <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+                  <Text
+                    style={[styles.modalTitle, { color: theme.colors.text }]}
+                  >
                     Remote Assistance Request
                   </Text>
                   <Text style={{ color: theme.colors.textSecondary }}>
@@ -365,14 +436,31 @@ export function AppNavigator({
                 Requesting:{' '}
                 <Text style={{ fontWeight: '800' }}>
                   {pendingRemoteRequest.requestedCapabilities
-                    .map((c) => (c === 'screen_share' ? 'Live Screen View' : 'Remote Touch Gestures'))
+                    .map(c =>
+                      c === 'screen_share'
+                        ? 'Live Screen View'
+                        : 'Remote Touch Gestures',
+                    )
                     .join(' + ')}
                 </Text>
               </Text>
 
-              <View style={[styles.modalSafetyBox, { backgroundColor: theme.colors.errorSoft }]}>
-                <Text style={{ color: theme.colors.error, fontWeight: '700', fontSize: 12 }}>
-                  Safety Check: Only approve if you trust this caller. Never open banking apps or share OTPs. You can stop sharing at any time.
+              <View
+                style={[
+                  styles.modalSafetyBox,
+                  { backgroundColor: theme.colors.errorSoft },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.error,
+                    fontWeight: '700',
+                    fontSize: 12,
+                  }}
+                >
+                  Safety Check: Only approve if you trust this caller. Never
+                  open banking apps or share OTPs. You can stop sharing at any
+                  time.
                 </Text>
               </View>
 
@@ -381,14 +469,25 @@ export function AppNavigator({
                   title="Approve Screen Only"
                   onPress={() => actions.approveAssistance(['screen_share'])}
                 />
-                {pendingRemoteRequest.requestedCapabilities.includes('remote_control') && (
+                {pendingRemoteRequest.requestedCapabilities.includes(
+                  'remote_control',
+                ) && (
                   <AppButton
                     title="Approve Screen + Touch Control"
                     variant="secondary"
-                    onPress={() => actions.approveAssistance(['screen_share', 'remote_control'])}
+                    onPress={() =>
+                      actions.approveAssistance([
+                        'screen_share',
+                        'remote_control',
+                      ])
+                    }
                   />
                 )}
-                <AppButton title="Decline Request" variant="danger" onPress={actions.rejectAssistance} />
+                <AppButton
+                  title="Decline Request"
+                  variant="danger"
+                  onPress={actions.rejectAssistance}
+                />
               </View>
             </View>
           </View>
@@ -401,39 +500,57 @@ export function AppNavigator({
         transparent
         animationType="fade"
         onRequestClose={() => {
-          if (firstInvite) respondInvitationModal(firstInvite.invitationId, 'REJECT');
+          if (firstInvite)
+            respondInvitationModal(firstInvite.invitationId, 'REJECT');
         }}
       >
         {firstInvite && (
           <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.primary }]}>
+            <View
+              style={[
+                styles.modalCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.primary,
+                },
+              ]}
+            >
               <View style={styles.modalHeader}>
                 <Avatar name={firstInvite.issuerDisplayName} size={48} />
                 <View style={styles.content}>
-                  <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+                  <Text
+                    style={[styles.modalTitle, { color: theme.colors.text }]}
+                  >
                     Trusted Contact Invitation
                   </Text>
                   <Text style={{ color: theme.colors.textSecondary }}>
-                    From {firstInvite.issuerDisplayName} ({firstInvite.issuerDeviceName})
+                    From {firstInvite.issuerDisplayName} (
+                    {firstInvite.issuerDeviceName})
                   </Text>
                 </View>
               </View>
 
               <Text style={{ color: theme.colors.text, fontSize: 14 }}>
-                Accepting adds {firstInvite.issuerDisplayName} as a trusted contact so you can call each other. Screen sharing and remote control still require separate consent every time.
+                Accepting adds {firstInvite.issuerDisplayName} as a trusted
+                contact so you can call each other. Screen sharing and remote
+                control still require separate consent every time.
               </Text>
 
               <View style={styles.modalActions}>
                 <AppButton
                   title="Accept & Pair"
                   loading={respondingInvId === firstInvite.invitationId}
-                  onPress={() => respondInvitationModal(firstInvite.invitationId, 'APPROVE')}
+                  onPress={() =>
+                    respondInvitationModal(firstInvite.invitationId, 'APPROVE')
+                  }
                 />
                 <AppButton
                   title="Decline"
                   variant="danger"
                   disabled={respondingInvId === firstInvite.invitationId}
-                  onPress={() => respondInvitationModal(firstInvite.invitationId, 'REJECT')}
+                  onPress={() =>
+                    respondInvitationModal(firstInvite.invitationId, 'REJECT')
+                  }
                 />
               </View>
             </View>

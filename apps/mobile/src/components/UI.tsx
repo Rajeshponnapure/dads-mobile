@@ -13,7 +13,7 @@ import { useAppStore } from '../state/useAppStore';
 import { DarkTheme, LightTheme, type AppTheme } from '../theme/theme';
 
 export function useTheme(): AppTheme {
-  const isDark = useAppStore((s) => s.isDarkTheme);
+  const isDark = useAppStore(s => s.isDarkTheme);
   return isDark ? DarkTheme : LightTheme;
 }
 
@@ -47,7 +47,9 @@ export function ScreenContainer({
 }) {
   const theme = useTheme();
   return (
-    <View style={[styles.root, { backgroundColor: theme.colors.background }, style]}>
+    <View
+      style={[styles.root, { backgroundColor: theme.colors.background }, style]}
+    >
       {scroll ? (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -55,7 +57,11 @@ export function ScreenContainer({
           showsVerticalScrollIndicator={false}
           refreshControl={
             onRefresh ? (
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={theme.colors.primary}
+              />
             ) : undefined
           }
         >
@@ -68,7 +74,13 @@ export function ScreenContainer({
   );
 }
 
-export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+export function Card({
+  children,
+  style,
+}: {
+  children: React.ReactNode;
+  style?: ViewStyle;
+}) {
   const theme = useTheme();
   return (
     <View
@@ -104,7 +116,12 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
         },
       ]}
     >
-      <Text style={[styles.avatarText, { color: theme.colors.primary, fontSize: Math.round(size * 0.42) }]}>
+      <Text
+        style={[
+          styles.avatarText,
+          { color: theme.colors.primary, fontSize: Math.round(size * 0.42) },
+        ]}
+      >
         {initial}
       </Text>
     </View>
@@ -154,7 +171,9 @@ export function AppButton({
       style={[
         styles.button,
         compact ? styles.buttonCompact : undefined,
-        variant === 'outline' ? { borderColor: theme.colors.border, borderWidth: 1.5 } : undefined,
+        variant === 'outline'
+          ? { borderColor: theme.colors.border, borderWidth: 1.5 }
+          : undefined,
         disabled ? styles.buttonDisabled : undefined,
         {
           backgroundColor: bg,
@@ -165,7 +184,13 @@ export function AppButton({
       {loading ? (
         <ActivityIndicator color={fg} />
       ) : (
-        <Text style={[styles.buttonText, compact ? styles.buttonTextCompact : undefined, { color: fg }]}>
+        <Text
+          style={[
+            styles.buttonText,
+            compact ? styles.buttonTextCompact : undefined,
+            { color: fg },
+          ]}
+        >
           {title}
         </Text>
       )}
@@ -201,10 +226,21 @@ export function StatusBadge({
           ? theme.colors.errorSoft
           : theme.colors.surfaceVariant;
   const symbol =
-    tone === 'success' ? '● ' : tone === 'warning' ? '▲ ' : tone === 'error' ? '✕ ' : '○ ';
+    tone === 'success'
+      ? '● '
+      : tone === 'warning'
+        ? '▲ '
+        : tone === 'error'
+          ? '✕ '
+          : '○ ';
 
   return (
-    <View style={[styles.badge, { backgroundColor: bg, borderRadius: theme.radius.full }]}>
+    <View
+      style={[
+        styles.badge,
+        { backgroundColor: bg, borderRadius: theme.radius.full },
+      ]}
+    >
       <Text style={[styles.badgeText, { color: fg }]} numberOfLines={2}>
         {symbol}
         {label}
@@ -228,12 +264,16 @@ export function SafetyBanner({
   onOpenCall: () => void;
 }) {
   const theme = useTheme();
-  const activeCall = useAppStore((s) => s.activeCall);
-  const activeSession = useAppStore((s) => s.activeSession);
+  const activeCall = useAppStore(s => s.activeCall);
+  const activeSession = useAppStore(s => s.activeSession);
 
   const voiceActive = Boolean(activeCall && activeCall.endedAt === null);
-  const screenActive = Boolean(activeSession?.activeCapabilities.includes('screen_share'));
-  const controlActive = Boolean(activeSession?.activeCapabilities.includes('remote_control'));
+  const screenActive = Boolean(
+    activeSession?.activeCapabilities.includes('screen_share'),
+  );
+  const controlActive = Boolean(
+    activeSession?.activeCapabilities.includes('remote_control'),
+  );
 
   if (!voiceActive && !screenActive && !controlActive) {
     return null;
@@ -251,28 +291,47 @@ export function SafetyBanner({
     <View
       style={[
         styles.safetyBanner,
-        { backgroundColor: theme.colors.errorSoft, borderColor: theme.colors.error },
+        {
+          backgroundColor: theme.colors.errorSoft,
+          borderColor: theme.colors.error,
+        },
       ]}
     >
       <View style={styles.safetyTopRow}>
-        <Text style={[styles.safetyTitle, { color: theme.colors.error }]}>LIVE: {activeList}</Text>
+        <Text style={[styles.safetyTitle, { color: theme.colors.error }]}>
+          LIVE: {activeList}
+        </Text>
         <TouchableOpacity onPress={onOpenCall}>
-          <Text style={[styles.safetyLink, { color: theme.colors.primary }]}>Open View →</Text>
+          <Text style={[styles.safetyLink, { color: theme.colors.primary }]}>
+            Open View →
+          </Text>
         </TouchableOpacity>
       </View>
       <View style={styles.safetyActions}>
         {controlActive && (
-          <TouchableOpacity onPress={onDisableControl} style={[styles.safetyChip, { backgroundColor: theme.colors.error }]}>
+          <TouchableOpacity
+            onPress={onDisableControl}
+            style={[styles.safetyChip, { backgroundColor: theme.colors.error }]}
+          >
             <Text style={styles.safetyChipText}>Disable Control</Text>
           </TouchableOpacity>
         )}
         {screenActive && (
-          <TouchableOpacity onPress={onStopSharing} style={[styles.safetyChip, { backgroundColor: theme.colors.warning }]}>
+          <TouchableOpacity
+            onPress={onStopSharing}
+            style={[
+              styles.safetyChip,
+              { backgroundColor: theme.colors.warning },
+            ]}
+          >
             <Text style={styles.safetyChipText}>Stop Sharing</Text>
           </TouchableOpacity>
         )}
         {voiceActive && (
-          <TouchableOpacity onPress={onEndCall} style={[styles.safetyChip, { backgroundColor: theme.colors.error }]}>
+          <TouchableOpacity
+            onPress={onEndCall}
+            style={[styles.safetyChip, { backgroundColor: theme.colors.error }]}
+          >
             <Text style={styles.safetyChipText}>End Call</Text>
           </TouchableOpacity>
         )}

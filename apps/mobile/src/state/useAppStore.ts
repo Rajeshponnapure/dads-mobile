@@ -11,7 +11,11 @@ import type {
   UserProfile,
 } from '@remote-assist/shared-types';
 import type { AudioRoute } from '../native/NativeModules';
-import type { MediaTelemetry, RemoteVideoKind, VideoQualityTier } from '../services/WebRTCManager';
+import type {
+  MediaTelemetry,
+  RemoteVideoKind,
+  VideoQualityTier,
+} from '../services/WebRTCManager';
 
 export type ConnectionPhase =
   | 'INITIALIZING'
@@ -48,9 +52,15 @@ export interface AppState {
   setDevices: (devices: DeviceRecord[]) => void;
 
   // Contacts & Pairing
-  relationships: Array<TrustedRelationship & { online?: boolean; peer: PublicUserSummary }>;
+  relationships: Array<
+    TrustedRelationship & { online?: boolean; peer: PublicUserSummary }
+  >;
   incomingInvitations: PairingInvitationSummary[];
-  setRelationships: (rels: Array<TrustedRelationship & { online?: boolean; peer: PublicUserSummary }>) => void;
+  setRelationships: (
+    rels: Array<
+      TrustedRelationship & { online?: boolean; peer: PublicUserSummary }
+    >,
+  ) => void;
   setPeerOnline: (userId: string, online: boolean) => void;
   setIncomingInvitations: (invs: PairingInvitationSummary[]) => void;
   addIncomingInvitation: (inv: PairingInvitationSummary) => void;
@@ -71,7 +81,10 @@ export interface AppState {
   setActiveCall: (call: CallRecord | null, callerName?: string | null) => void;
   setMuted: (muted: boolean) => void;
   setCameraOn: (on: boolean) => void;
-  setRemoteVideoMeta: (kind: RemoteVideoKind, size?: { width: number; height: number } | null) => void;
+  setRemoteVideoMeta: (
+    kind: RemoteVideoKind,
+    size?: { width: number; height: number } | null,
+  ) => void;
   setAudioRoute: (route: AudioRoute) => void;
   setAvailableAudioRoutes: (routes: AudioRoute[]) => void;
   setConnectionState: (state: string) => void;
@@ -90,9 +103,9 @@ export interface AppState {
   setControlStatusMessage: (msg: string | null) => void;
 }
 
-export const useAppStore = create<AppState>((set) => ({
+export const useAppStore = create<AppState>(set => ({
   isDarkTheme: false,
-  toggleTheme: () => set((s) => ({ isDarkTheme: !s.isDarkTheme })),
+  toggleTheme: () => set(s => ({ isDarkTheme: !s.isDarkTheme })),
 
   authReady: false,
   serverConnected: false,
@@ -103,32 +116,39 @@ export const useAppStore = create<AppState>((set) => ({
   deviceId: null,
   capabilities: null,
   devices: [],
-  setAuthReady: (authReady) => set({ authReady }),
-  setServerConnected: (serverConnected) => set({ serverConnected }),
-  setDeviceRegistered: (deviceRegistered) => set({ deviceRegistered }),
-  setConnectionPhase: (connectionPhase, initError = null) => set({ connectionPhase, initError }),
-  setUser: (user) => set({ user }),
-  setDeviceId: (deviceId) => set({ deviceId }),
-  setCapabilities: (capabilities) => set({ capabilities }),
-  setDevices: (devices) => set({ devices }),
+  setAuthReady: authReady => set({ authReady }),
+  setServerConnected: serverConnected => set({ serverConnected }),
+  setDeviceRegistered: deviceRegistered => set({ deviceRegistered }),
+  setConnectionPhase: (connectionPhase, initError = null) =>
+    set({ connectionPhase, initError }),
+  setUser: user => set({ user }),
+  setDeviceId: deviceId => set({ deviceId }),
+  setCapabilities: capabilities => set({ capabilities }),
+  setDevices: devices => set({ devices }),
 
   relationships: [],
   incomingInvitations: [],
-  setRelationships: (relationships) => set({ relationships }),
+  setRelationships: relationships => set({ relationships }),
   setPeerOnline: (userId, online) =>
-    set((s) => ({
-      relationships: s.relationships.map((r) => (r.peer.userId === userId ? { ...r, online } : r)),
+    set(s => ({
+      relationships: s.relationships.map(r =>
+        r.peer.userId === userId ? { ...r, online } : r,
+      ),
     })),
-  setIncomingInvitations: (incomingInvitations) => set({ incomingInvitations }),
-  addIncomingInvitation: (inv) =>
-    set((s) => ({
-      incomingInvitations: s.incomingInvitations.some((i) => i.invitationId === inv.invitationId)
+  setIncomingInvitations: incomingInvitations => set({ incomingInvitations }),
+  addIncomingInvitation: inv =>
+    set(s => ({
+      incomingInvitations: s.incomingInvitations.some(
+        i => i.invitationId === inv.invitationId,
+      )
         ? s.incomingInvitations
         : [inv, ...s.incomingInvitations],
     })),
-  removeIncomingInvitation: (invitationId) =>
-    set((s) => ({
-      incomingInvitations: s.incomingInvitations.filter((i) => i.invitationId !== invitationId),
+  removeIncomingInvitation: invitationId =>
+    set(s => ({
+      incomingInvitations: s.incomingInvitations.filter(
+        i => i.invitationId !== invitationId,
+      ),
     })),
 
   activeCall: null,
@@ -144,16 +164,17 @@ export const useAppStore = create<AppState>((set) => ({
   qualityTier: 'HIGH_720P',
   setActiveCall: (activeCall, callerName = null) =>
     set({ activeCall, incomingCallCallerName: callerName }),
-  setMuted: (isMuted) => set({ isMuted }),
-  setCameraOn: (isCameraOn) => set({ isCameraOn }),
+  setMuted: isMuted => set({ isMuted }),
+  setCameraOn: isCameraOn => set({ isCameraOn }),
   setRemoteVideoMeta: (remoteVideoKind, remoteScreenSize = null) =>
-    set((s) => ({
+    set(s => ({
       remoteVideoKind,
       remoteScreenSize: remoteScreenSize ?? s.remoteScreenSize,
     })),
-  setAudioRoute: (audioRoute) => set({ audioRoute }),
-  setAvailableAudioRoutes: (availableAudioRoutes) => set({ availableAudioRoutes }),
-  setConnectionState: (connectionState) => set({ connectionState }),
+  setAudioRoute: audioRoute => set({ audioRoute }),
+  setAvailableAudioRoutes: availableAudioRoutes =>
+    set({ availableAudioRoutes }),
+  setConnectionState: connectionState => set({ connectionState }),
   setTelemetry: (telemetry, qualityTier) => set({ telemetry, qualityTier }),
 
   pendingRemoteRequest: null,
@@ -161,9 +182,13 @@ export const useAppStore = create<AppState>((set) => ({
   accessibilityConnected: false,
   protectedContentDetected: false,
   controlStatusMessage: null,
-  setPendingRemoteRequest: (pendingRemoteRequest) => set({ pendingRemoteRequest }),
-  setActiveSession: (activeSession) => set({ activeSession }),
-  setAccessibilityConnected: (accessibilityConnected) => set({ accessibilityConnected }),
-  setProtectedContentDetected: (protectedContentDetected) => set({ protectedContentDetected }),
-  setControlStatusMessage: (controlStatusMessage) => set({ controlStatusMessage }),
+  setPendingRemoteRequest: pendingRemoteRequest =>
+    set({ pendingRemoteRequest }),
+  setActiveSession: activeSession => set({ activeSession }),
+  setAccessibilityConnected: accessibilityConnected =>
+    set({ accessibilityConnected }),
+  setProtectedContentDetected: protectedContentDetected =>
+    set({ protectedContentDetected }),
+  setControlStatusMessage: controlStatusMessage =>
+    set({ controlStatusMessage }),
 }));

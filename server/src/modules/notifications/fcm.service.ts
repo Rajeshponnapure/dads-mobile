@@ -19,7 +19,10 @@ export interface NotificationSender {
 export class FcmNotificationSender implements NotificationSender {
   constructor(private readonly messaging: Messaging) {}
 
-  async sendToTokens(tokens: string[], payload: PushPayload): Promise<{ sent: number; failed: number }> {
+  async sendToTokens(
+    tokens: string[],
+    payload: PushPayload,
+  ): Promise<{ sent: number; failed: number }> {
     const uniqueTokens = Array.from(new Set(tokens.filter(Boolean)));
     if (uniqueTokens.length === 0) return { sent: 0, failed: 0 };
 
@@ -48,7 +51,10 @@ export class FcmNotificationSender implements NotificationSender {
 export class NoopNotificationSender implements NotificationSender {
   public readonly dispatched: Array<{ tokens: string[]; payload: PushPayload }> = [];
 
-  async sendToTokens(tokens: string[], payload: PushPayload): Promise<{ sent: number; failed: number }> {
+  async sendToTokens(
+    tokens: string[],
+    payload: PushPayload,
+  ): Promise<{ sent: number; failed: number }> {
     const valid = tokens.filter(Boolean);
     this.dispatched.push({ tokens: valid, payload });
     return { sent: valid.length, failed: 0 };

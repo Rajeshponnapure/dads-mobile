@@ -1,5 +1,13 @@
-import { DeviceEventEmitter, NativeModules, type EmitterSubscription } from 'react-native';
-import type { CallType, ControlCommand, DeviceCapabilitySnapshot } from '@remote-assist/shared-types';
+import {
+  DeviceEventEmitter,
+  NativeModules,
+  type EmitterSubscription,
+} from 'react-native';
+import type {
+  CallType,
+  ControlCommand,
+  DeviceCapabilitySnapshot,
+} from '@remote-assist/shared-types';
 
 export type AudioRoute = 'earpiece' | 'speaker' | 'wired' | 'bluetooth';
 
@@ -30,7 +38,11 @@ interface ScreenShareControlNative {
 
 interface RemoteControlNative {
   isAccessibilityEnabled(): Promise<boolean>;
-  setSessionControlConsent(sessionId: string, deviceId: string, enabled: boolean): Promise<boolean>;
+  setSessionControlConsent(
+    sessionId: string,
+    deviceId: string,
+    enabled: boolean,
+  ): Promise<boolean>;
   dispatchRemoteGesture(command: ControlCommand): Promise<boolean>;
 }
 
@@ -42,18 +54,27 @@ export interface NativePendingCallAction {
 }
 
 interface IncomingCallNative {
-  startRinging(callId: string, callerName: String, callType: CallType): Promise<boolean>;
+  startRinging(
+    callId: string,
+    callerName: String,
+    callType: CallType,
+  ): Promise<boolean>;
   stopRinging(): Promise<boolean>;
   consumePendingCallAction(): Promise<NativePendingCallAction | null>;
   canUseFullScreenIntent(): Promise<boolean>;
   openFullScreenIntentSettings(): Promise<boolean>;
 }
 
-export const DeviceCapabilitiesBridge: DeviceCapabilitiesNative = NativeModules.DeviceCapabilitiesModule;
-export const AudioRoutingBridge: AudioRoutingNative = NativeModules.AudioRoutingModule;
-export const ScreenShareControlBridge: ScreenShareControlNative = NativeModules.ScreenShareControlModule;
-export const RemoteControlBridge: RemoteControlNative = NativeModules.RemoteControlModule;
-export const IncomingCallBridge: IncomingCallNative = NativeModules.IncomingCallModule;
+export const DeviceCapabilitiesBridge: DeviceCapabilitiesNative =
+  NativeModules.DeviceCapabilitiesModule;
+export const AudioRoutingBridge: AudioRoutingNative =
+  NativeModules.AudioRoutingModule;
+export const ScreenShareControlBridge: ScreenShareControlNative =
+  NativeModules.ScreenShareControlModule;
+export const RemoteControlBridge: RemoteControlNative =
+  NativeModules.RemoteControlModule;
+export const IncomingCallBridge: IncomingCallNative =
+  NativeModules.IncomingCallModule;
 
 export function addNotificationActionListener(
   cb: (action: 'STOP_SHARING' | 'DISABLE_CONTROL' | 'END_ALL') => void,
@@ -66,7 +87,9 @@ export function addNotificationActionListener(
   );
 }
 
-export function addAccessibilityStatusListener(cb: (connected: boolean) => void): EmitterSubscription {
+export function addAccessibilityStatusListener(
+  cb: (connected: boolean) => void,
+): EmitterSubscription {
   return DeviceEventEmitter.addListener(
     'RemoteControlAccessibilityChanged',
     (evt: { connected: boolean }) => {

@@ -58,7 +58,9 @@ export function createAuthMiddleware(verifier: AuthVerifier, store: DataStore) {
     try {
       identity = await verifier.verifyIdToken(token);
     } catch {
-      return reply.code(401).send({ error: 'INVALID_TOKEN', message: 'Token invalid, expired, or revoked' });
+      return reply
+        .code(401)
+        .send({ error: 'INVALID_TOKEN', message: 'Token invalid, expired, or revoked' });
     }
 
     const user = await store.getUser(identity.uid);
@@ -73,7 +75,9 @@ export function createAuthMiddleware(verifier: AuthVerifier, store: DataStore) {
     if (!isDeviceRegister && typeof deviceIdHeader === 'string' && deviceIdHeader.length > 0) {
       const device = await store.getDevice(identity.uid, deviceIdHeader);
       if (device && device.revokedAt !== null) {
-        return reply.code(403).send({ error: 'DEVICE_REVOKED', message: 'This device has been revoked' });
+        return reply
+          .code(403)
+          .send({ error: 'DEVICE_REVOKED', message: 'This device has been revoked' });
       }
     }
 

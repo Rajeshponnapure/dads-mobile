@@ -1,6 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { isValidCallTransition, type CallRecord, type CallState } from '@remote-assist/shared-types';
+import {
+  isValidCallTransition,
+  type CallRecord,
+  type CallState,
+} from '@remote-assist/shared-types';
 import { CreateCallSchema, EndCallSchema, RespondCallSchema } from '@remote-assist/validation';
 import type { RouteDeps } from '../users/users-devices.routes.js';
 import type { NotificationSender } from '../notifications/fcm.service.js';
@@ -53,19 +57,25 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
 
     const existingIdempotent = await store.findCallByIdempotency(callerId, idempotencyKey);
     if (existingIdempotent) {
-      return reply.code(200).send({ call: existingIdempotent, iceServers: generateIceServers(callerId, env) });
+      return reply
+        .code(200)
+        .send({ call: existingIdempotent, iceServers: generateIceServers(callerId, env) });
     }
 
     const callerDevice = await store.getDevice(callerId, callerDeviceId);
     if (!callerDevice || callerDevice.revokedAt !== null) {
-      return reply.code(403).send({ error: 'INVALID_DEVICE', message: 'Caller device not registered or revoked' });
+      return reply
+        .code(403)
+        .send({ error: 'INVALID_DEVICE', message: 'Caller device not registered or revoked' });
     }
 
     // SEC-AC-01: Verify active trusted relationship and no block
     const blocked = await store.isBlockedEitherWay(callerId, calleeId);
     const rel = await store.findActiveRelationship(callerId, calleeId);
     if (blocked || !rel) {
-      return reply.code(403).send({ error: 'NOT_AUTHORIZED', message: 'No active trusted relationship' });
+      return reply
+        .code(403)
+        .send({ error: 'NOT_AUTHORIZED', message: 'No active trusted relationship' });
     }
 
     const callee = await store.getUser(calleeId);
@@ -76,7 +86,7 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     if (!calleeDevicesAll.some((d) => d.revokedAt === null)) {
       return reply.code(404).send({
         error: 'UNREACHABLE',
-        message: 'Recipient has no active signed-in phone. Ask them to open Dad\'s Mobile.',
+        message: "Recipient has no active signed-in phone. Ask them to open Dad's Mobile.",
       });
     }
 
@@ -136,7 +146,9 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     // Dispatch FCM high-priority incoming call notification to active callee devices
     const calleeDevices = await store.listUserDevices(calleeId);
     const pushTokens = calleeDevices
-      .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+      .filter(
+        (d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0,
+      )
       .map((d) => d.pushToken as string);
     if (pushTokens.length > 0) {
       await notifications.sendToTokens(pushTokens, {
@@ -166,7 +178,9 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
 
     const device = await store.getDevice(uid, parsed.data.calleeDeviceId);
     if (!device || device.revokedAt !== null) {
-      return reply.code(403).send({ error: 'INVALID_DEVICE', message: 'Callee device revoked or unregistered' });
+      return reply
+        .code(403)
+        .send({ error: 'INVALID_DEVICE', message: 'Callee device revoked or unregistered' });
     }
 
     const targetState: CallState =
@@ -210,17 +224,27 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
       metadata: { callId: call.callId },
     });
 
-    signaling.emitToUser(call.callerId, targetState === 'ACCEPTED' ? 'call:accept' : 'call:reject', {
-      call: updated,
-    });
-    signaling.emitToUser(call.calleeId, targetState === 'ACCEPTED' ? 'call:accept' : 'call:reject', {
-      call: updated,
-    });
+    signaling.emitToUser(
+      call.callerId,
+      targetState === 'ACCEPTED' ? 'call:accept' : 'call:reject',
+      {
+        call: updated,
+      },
+    );
+    signaling.emitToUser(
+      call.calleeId,
+      targetState === 'ACCEPTED' ? 'call:accept' : 'call:reject',
+      {
+        call: updated,
+      },
+    );
 
     // Ensure other devices or native ringers for callee stop immediately upon decision
     const calleeDevices = await store.listUserDevices(call.calleeId);
     const pushTokens = calleeDevices
-      .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+      .filter(
+        (d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0,
+      )
       .map((d) => d.pushToken as string);
     if (pushTokens.length > 0) {
       await notifications
@@ -261,7 +285,9 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
           : 'ENDED';
 
     if (!isValidCallTransition(call.state, nextState)) {
-      return reply.code(409).send({ error: 'INVALID_STATE_TRANSITION', message: `Cannot end from ${call.state}` });
+      return reply
+        .code(409)
+        .send({ error: 'INVALID_STATE_TRANSITION', message: `Cannot end from ${call.state}` });
     }
 
     const now = new Date().toISOString();
@@ -284,8 +310,14 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
           endedAt: now,
           terminationReason: 'CALL_ENDED',
         });
-        signaling.emitToUser(s.requesterId, 'session:stop', { sessionId: s.sessionId, reason: 'CALL_ENDED' });
-        signaling.emitToUser(s.targetUserId, 'session:stop', { sessionId: s.sessionId, reason: 'CALL_ENDED' });
+        signaling.emitToUser(s.requesterId, 'session:stop', {
+          sessionId: s.sessionId,
+          reason: 'CALL_ENDED',
+        });
+        signaling.emitToUser(s.targetUserId, 'session:stop', {
+          sessionId: s.sessionId,
+          reason: 'CALL_ENDED',
+        });
       }
     }
 
@@ -302,7 +334,9 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     if (call.state === 'RINGING' && uid === call.callerId) {
       const calleeDevices = await store.listUserDevices(call.calleeId);
       const pushTokens = calleeDevices
-        .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+        .filter(
+          (d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0,
+        )
         .map((d) => d.pushToken as string);
       if (pushTokens.length > 0) {
         await notifications
@@ -317,7 +351,9 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
   app.get('/v1/calls/history', { preHandler: authenticate as never }, async (req) => {
     const uid = req.authUser!.uid;
     const calls = await store.listCallHistoryForUser(uid, 50);
-    const peerIds = Array.from(new Set(calls.map((c) => (c.callerId === uid ? c.calleeId : c.callerId))));
+    const peerIds = Array.from(
+      new Set(calls.map((c) => (c.callerId === uid ? c.calleeId : c.callerId))),
+    );
     const peerNames: Record<string, string> = {};
     await Promise.all(
       peerIds.map(async (pid) => {
@@ -330,7 +366,10 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
 
   app.get('/v1/calls/active', { preHandler: authenticate as never }, async (req) => {
     const calls = await expireStaleRingingCalls(req.authUser!.uid);
-    return { calls, iceServers: calls.length > 0 ? generateIceServers(req.authUser!.uid, env) : [] };
+    return {
+      calls,
+      iceServers: calls.length > 0 ? generateIceServers(req.authUser!.uid, env) : [],
+    };
   });
 
   app.get('/v1/calls/:id', { preHandler: authenticate as never }, async (req, reply) => {
