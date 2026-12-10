@@ -4,6 +4,7 @@ import auth from '@react-native-firebase/auth';
 import type { CallRecord, RemoteSessionRecord } from '@remote-assist/shared-types';
 import { AppButton, Card, formatReadableDate, ScreenContainer, StatusBadge, useTheme } from '../components/UI';
 import { useAppStore } from '../state/useAppStore';
+import { ApiError, type ApiClient } from '../services/ApiClient';
 import { DeviceCapabilitiesBridge, IncomingCallBridge } from '../native/NativeModules';
 import {
   checkPermissionStatus,
@@ -13,7 +14,6 @@ import {
   requestNotificationPermission,
   type PermissionOutcome,
 } from '../services/RuntimePermissions';
-import type { ApiClient } from '../services/ApiClient';
 
 export function HistoryScreen({ api }: { api: ApiClient }) {
   const theme = useTheme();
@@ -299,6 +299,10 @@ export function SettingsAndHelpScreen({
   const [publicHandle, setPublicHandle] = useState(user?.publicHandle ?? '');
   const [discoverable, setDiscoverable] = useState(user?.discoverable ?? false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [needsReauth, setNeedsReauth] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
   useEffect(() => {
@@ -327,26 +331,76 @@ export function SettingsAndHelpScreen({
     }
   };
 
+  const finalizeLocalWipeAndSignOut = async () => {
+    const store = useAppStore.getState();
+    store.setActiveCall(null);
+    store.setActiveSession(null);
+    store.setPendingRemoteRequest(null);
+    store.setDevices([]);
+    store.setRelationships([]);
+    store.setIncomingInvitations([]);
+    store.setUser(null);
+    await auth().currentUser?.delete().catch(() => undefined);
+    await auth().signOut().catch(() => undefined);
+    onSignedOut();
+  };
+
+  const executeDeleteAccount = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await api.deleteAccount();
+      await finalizeLocalWipeAndSignOut();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'REAUTH_REQUIRED') {
+        setNeedsReauth(true);
+        setDeleteError('For security, enter your account password below to permanently delete your account.');
+      } else {
+        setDeleteError(e instanceof Error ? e.message : 'Could not delete account right now.');
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleReauthAndDelete = async () => {
+    const currentUser = auth().currentUser;
+    if (!currentUser?.email) {
+      setDeleteError('Please sign out and sign back in, then delete again.');
+      return;
+    }
+    if (!reauthPassword) {
+      setDeleteError('Enter your password first.');
+      return;
+    }
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const cred = auth.EmailAuthProvider.credential(currentUser.email, reauthPassword);
+      await currentUser.reauthenticateWithCredential(cred);
+      await currentUser.getIdToken(true);
+      await api.deleteAccount();
+      setNeedsReauth(false);
+      setReauthPassword('');
+      await finalizeLocalWipeAndSignOut();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : 'Password verification failed.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const confirmDelete = () => {
     Alert.alert(
-      'Delete Account?',
-      'This removes your profile, devices, and trusted contacts permanently.',
+      'Delete Account & All Data?',
+      'This permanently deletes your account, email login, profile, devices, trusted contacts, and history from Firebase.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete',
+          text: 'Delete Permanently',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await api.deleteAccount();
-              await auth().signOut();
-              onSignedOut();
-            } catch (e) {
-              setStatusMsg({
-                text: e instanceof Error ? e.message : 'Please sign out and sign back in before deleting.',
-                ok: false,
-              });
-            }
+          onPress: () => {
+            executeDeleteAccount().catch(() => undefined);
           },
         },
       ],
@@ -414,11 +468,38 @@ export function SettingsAndHelpScreen({
           title="Sign Out"
           variant="outline"
           onPress={async () => {
-            await auth().signOut();
+            await auth().signOut().catch(() => undefined);
             onSignedOut();
           }}
         />
-        <AppButton title="Delete Account & Data" variant="danger" onPress={confirmDelete} />
+        <AppButton
+          title="Delete Account & Data"
+          variant="danger"
+          loading={deleting}
+          onPress={confirmDelete}
+        />
+        {needsReauth && (
+          <View style={styles.reauthBox}>
+            <TextInput
+              placeholder="Confirm your password to delete"
+              placeholderTextColor={theme.colors.textSecondary}
+              secureTextEntry
+              value={reauthPassword}
+              onChangeText={setReauthPassword}
+              style={[
+                styles.input,
+                { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.background },
+              ]}
+            />
+            <AppButton
+              title="Verify & Permanently Delete"
+              variant="danger"
+              loading={deleting}
+              onPress={handleReauthAndDelete}
+            />
+          </View>
+        )}
+        {deleteError && <Text style={{ color: theme.colors.error }}>{deleteError}</Text>}
       </Card>
     </ScreenContainer>
   );
@@ -431,6 +512,7 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   permRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  reauthBox: { gap: 8, marginTop: 4 },
   input: {
     borderWidth: 1,
     borderRadius: 10,

@@ -28,13 +28,31 @@ export function HomeDashboardScreen({
 }) {
   const theme = useTheme();
   const user = useAppStore((s) => s.user);
-  const serverConnected = useAppStore((s) => s.serverConnected);
+  const connectionPhase = useAppStore((s) => s.connectionPhase);
+  const initError = useAppStore((s) => s.initError);
   const capabilities = useAppStore((s) => s.capabilities);
   const relationships = useAppStore((s) => s.relationships);
   const devices = useAppStore((s) => s.devices);
   const incomingInvitations = useAppStore((s) => s.incomingInvitations);
   const [refreshing, setRefreshing] = useState(false);
   const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
+
+  const badgeLabel =
+    connectionPhase === 'CONNECTED' && user
+      ? 'Online'
+      : connectionPhase === 'DEGRADED'
+        ? 'Limited'
+        : connectionPhase === 'RECONNECTING'
+          ? 'Reconnecting'
+          : connectionPhase === 'OFFLINE' || connectionPhase === 'ERROR'
+            ? 'Offline'
+            : 'Connecting';
+  const badgeTone =
+    connectionPhase === 'CONNECTED' && user
+      ? 'success'
+      : connectionPhase === 'OFFLINE' || connectionPhase === 'ERROR'
+        ? 'error'
+        : 'warning';
 
   useEffect(() => {
     if (!user) return;
@@ -65,17 +83,36 @@ export function HomeDashboardScreen({
           <Avatar name={user?.displayName ?? 'U'} size={52} />
           <View style={styles.flex}>
             <Text style={[styles.heading, { color: theme.colors.text }]}>
-              {user ? user.displayName : 'Connecting...'}
+              {user
+                ? user.displayName
+                : connectionPhase === 'ERROR' || connectionPhase === 'OFFLINE'
+                  ? 'Connection Issue'
+                  : 'Initializing Profile...'}
             </Text>
             <Text style={{ color: theme.colors.textSecondary }}>
-              @{user?.publicHandle ?? 'loading'}
+              {user
+                ? `@${user.publicHandle} • ID: ${user.userId.slice(0, 8)}`
+                : connectionPhase === 'ERROR' || connectionPhase === 'OFFLINE'
+                  ? 'Tap Retry below to sync your account'
+                  : 'Syncing profile with server...'}
             </Text>
           </View>
-          <StatusBadge
-            label={serverConnected ? 'Online' : 'Connecting'}
-            tone={serverConnected ? 'success' : 'warning'}
-          />
+          <StatusBadge label={badgeLabel} tone={badgeTone} />
         </View>
+
+        {(connectionPhase === 'ERROR' || connectionPhase === 'OFFLINE' || connectionPhase === 'DEGRADED') && (
+          <View style={[styles.feedbackBox, { backgroundColor: theme.colors.errorSoft }]}>
+            <Text style={{ color: theme.colors.error, fontWeight: '700' }}>
+              {initError ?? 'Connection to server interrupted. Pull down or tap Retry.'}
+            </Text>
+            <View style={styles.rowWrap}>
+              <AppButton title="Retry Connection" compact loading={refreshing} onPress={handleRefresh} />
+              {connectionPhase === 'DEGRADED' && (
+                <AppButton title="Your Devices" variant="outline" compact onPress={() => onNavigate('Devices')} />
+              )}
+            </View>
+          </View>
+        )}
 
         {capabilities && (
           <TouchableOpacity onPress={() => onNavigate('Diagnostics')} style={styles.rowWrap}>
@@ -244,34 +281,48 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
   const deviceId = useAppStore((s) => s.deviceId);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PublicUserSummary[]>([]);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [invitingId, setInvitingId] = useState<string | null>(null);
+  const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
 
   const handleSearch = async () => {
     setStatusMsg(null);
     setLoading(true);
     try {
-      const res = await api.searchUsers(query);
+      const res = await api.searchUsers(query.trim().replace(/^@+/, ''));
       setResults(res.users);
       if (res.users.length === 0) {
-        setStatusMsg(
-          'No discoverable user found for that exact handle. Ask them to turn on Allow Search Discovery in Settings, or use a Pairing Code.',
-        );
+        setStatusMsg({
+          text: 'No discoverable user found. Ask them to turn on Allow Search Discovery in Settings, or use a Pairing Code.',
+          ok: false,
+        });
       }
     } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'Search failed');
+      setStatusMsg({ text: e instanceof Error ? e.message : 'Search failed', ok: false });
     } finally {
       setLoading(false);
     }
   };
 
-  const handleInvite = async (userId: string) => {
-    if (!deviceId) return;
+  const handleInvite = async (u: PublicUserSummary) => {
+    if (!deviceId) {
+      setStatusMsg({ text: 'Phone registration is still completing. Return Home and tap Retry.', ok: false });
+      return;
+    }
+    setInvitingId(u.userId);
+    setStatusMsg(null);
     try {
-      await api.sendDirectInvite(deviceId, userId);
-      setStatusMsg('Invitation sent! They can approve it on their Pair tab.');
+      await api.sendDirectInvite(deviceId, u.userId);
+      setInvitedIds((prev) => ({ ...prev, [u.userId]: true }));
+      setStatusMsg({
+        text: `Invitation sent to ${u.displayName}! They can tap Accept on the popup or Pair tab.`,
+        ok: true,
+      });
     } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'Could not send invitation');
+      setStatusMsg({ text: e instanceof Error ? e.message : 'Could not send invitation', ok: false });
+    } finally {
+      setInvitingId(null);
     }
   };
 
@@ -280,10 +331,10 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>Find Trusted Users</Text>
         <Text style={{ color: theme.colors.textSecondary }}>
-          Enter the user's exact handle (case-insensitive). Users are hidden by default unless they enable discovery in Settings.
+          Enter the user's handle or display name. Users are hidden by default unless they enable Search Discovery in Settings.
         </Text>
         <TextInput
-          placeholder="Exact handle (e.g. dad_phone)"
+          placeholder="Handle or name (e.g. dad_phone)"
           placeholderTextColor={theme.colors.textSecondary}
           autoCapitalize="none"
           value={query}
@@ -293,8 +344,19 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
             { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.background },
           ]}
         />
-        <AppButton title="Search by Handle" onPress={handleSearch} loading={loading} />
-        {statusMsg && <Text style={{ color: theme.colors.textSecondary }}>{statusMsg}</Text>}
+        <AppButton title="Search Users" onPress={handleSearch} loading={loading} />
+        {statusMsg && (
+          <View
+            style={[
+              styles.feedbackBox,
+              { backgroundColor: statusMsg.ok ? theme.colors.successSoft : theme.colors.errorSoft },
+            ]}
+          >
+            <Text style={{ color: statusMsg.ok ? theme.colors.success : theme.colors.error }}>
+              {statusMsg.text}
+            </Text>
+          </View>
+        )}
         {results.map((u) => (
           <View key={u.userId} style={[styles.contactRow, { borderColor: theme.colors.border }]}>
             <Avatar name={u.displayName} size={38} />
@@ -302,7 +364,13 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
               <Text style={[styles.contactName, { color: theme.colors.text }]}>{u.displayName}</Text>
               <Text style={{ color: theme.colors.textSecondary }}>@{u.publicHandle}</Text>
             </View>
-            <AppButton title="Invite" compact onPress={() => handleInvite(u.userId)} />
+            <AppButton
+              title={invitedIds[u.userId] ? 'Invited' : 'Invite'}
+              variant={invitedIds[u.userId] ? 'outline' : 'primary'}
+              compact
+              loading={invitingId === u.userId}
+              onPress={() => handleInvite(u)}
+            />
           </View>
         ))}
       </Card>
@@ -618,9 +686,26 @@ export function TrustedContactsAndDevicesScreen({
                   title="Remove"
                   variant="outline"
                   compact
-                  onPress={async () => {
-                    await api.removeRelationship(rel.relationshipId);
-                    await onRefresh();
+                  onPress={() => {
+                    Alert.alert(
+                      'Remove Trusted Contact?',
+                      `Remove ${rel.peer.displayName} from your trusted contacts?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Remove',
+                          style: 'destructive',
+                          onPress: async () => {
+                            try {
+                              await api.removeRelationship(rel.relationshipId);
+                              await onRefresh();
+                            } catch (e) {
+                              Alert.alert('Remove Failed', e instanceof Error ? e.message : 'Could not remove contact');
+                            }
+                          },
+                        },
+                      ],
+                    );
                   }}
                 />
                 <AppButton
@@ -647,23 +732,37 @@ export function TrustedContactsAndDevicesScreen({
               { color: theme.colors.text, borderColor: theme.colors.border, backgroundColor: theme.colors.background },
             ]}
           />
-          <AppButton
-            title="Block & Submit Report"
-            variant="danger"
-            onPress={async () => {
-              await api.reportAbuse({
-                reportedUserId: reportTarget,
-                category: 'HARASSMENT',
-                description: reportDesc.trim().length >= 5 ? reportDesc.trim() : 'User reported and blocked',
-                sessionId: null,
-                callId: null,
-                alsoBlock: true,
-              });
-              setReportTarget(null);
-              setReportDesc('');
-              await onRefresh();
-            }}
-          />
+          <View style={styles.rowWrap}>
+            <AppButton
+              title="Block & Submit Report"
+              variant="danger"
+              onPress={async () => {
+                try {
+                  await api.reportAbuse({
+                    reportedUserId: reportTarget,
+                    category: 'HARASSMENT',
+                    description: reportDesc.trim().length >= 5 ? reportDesc.trim() : 'User reported and blocked',
+                    sessionId: null,
+                    callId: null,
+                    alsoBlock: true,
+                  });
+                  setReportTarget(null);
+                  setReportDesc('');
+                  await onRefresh();
+                } catch (e) {
+                  Alert.alert('Report Failed', e instanceof Error ? e.message : 'Could not block user');
+                }
+              }}
+            />
+            <AppButton
+              title="Cancel"
+              variant="outline"
+              onPress={() => {
+                setReportTarget(null);
+                setReportDesc('');
+              }}
+            />
+          </View>
         </Card>
       )}
     </ScreenContainer>

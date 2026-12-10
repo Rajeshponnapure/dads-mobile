@@ -40,18 +40,39 @@ class CallMessagingService : ReactNativeFirebaseMessagingService() {
             }
             "REMOTE_REQUEST" -> {
                 val callerName = data["callerDisplayName"] ?: "Trusted Contact"
-                postRemoteRequestNotification(callerName)
+                postAlertNotification(
+                    channelId = "dads_mobile_remote_requests_v1",
+                    channelName = "Remote Assistance Requests",
+                    notifId = 5102,
+                    title = "Remote Assistance Request",
+                    body = "$callerName wants permission to view or assist your phone."
+                )
+            }
+            "PAIRING_INVITATION" -> {
+                val callerName = data["callerDisplayName"] ?: "Someone"
+                postAlertNotification(
+                    channelId = "dads_mobile_pairing_invites_v1",
+                    channelName = "Pairing Invitations",
+                    notifId = 5103,
+                    title = "New Trusted Contact Invitation",
+                    body = "$callerName invited you to pair on Dad's Mobile. Open the app to Accept or Decline."
+                )
             }
         }
     }
 
-    private fun postRemoteRequestNotification(callerName: String) {
+    private fun postAlertNotification(
+        channelId: String,
+        channelName: String,
+        notifId: Int,
+        title: String,
+        body: String
+    ) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "dads_mobile_remote_requests_v1"
         if (nm.getNotificationChannel(channelId) == null) {
             val ch = NotificationChannel(
                 channelId,
-                "Remote Assistance Requests",
+                channelName,
                 NotificationManager.IMPORTANCE_HIGH
             )
             nm.createNotificationChannel(ch)
@@ -61,18 +82,18 @@ class CallMessagingService : ReactNativeFirebaseMessagingService() {
         }
         val pi = PendingIntent.getActivity(
             this,
-            5102,
+            notifId,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Remote Assistance Request")
-            .setContentText("$callerName wants permission to view or assist your phone.")
+            .setContentTitle(title)
+            .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        nm.notify(5102, notification)
+        nm.notify(notifId, notification)
     }
 }

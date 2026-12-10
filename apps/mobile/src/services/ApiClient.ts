@@ -26,12 +26,13 @@ export class ApiError extends Error {
 export class ApiClient {
   constructor(
     private readonly baseUrl: string,
-    private readonly getIdToken: () => Promise<string | null>,
+    private readonly getIdToken: (forceRefresh?: boolean) => Promise<string | null>,
     private readonly getDeviceId: () => Promise<string>,
+    private readonly timeoutMs = 25_000,
   ) {}
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const token = await this.getIdToken();
+  private async request<T>(method: string, path: string, body?: unknown, retried401 = false): Promise<T> {
+    const token = await this.getIdToken(retried401);
     if (!token) {
       throw new ApiError(401, 'NO_TOKEN', 'Authentication required');
     }
@@ -43,11 +44,29 @@ export class ApiClient {
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
     }
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        signal: controller.signal,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        throw new ApiError(504, 'REQUEST_TIMEOUT', 'Server request timed out. Please retry.');
+      }
+      throw new ApiError(503, 'NETWORK_ERROR', 'Unable to reach server. Check internet connection.');
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (res.status === 401 && !retried401) {
+      return this.request<T>(method, path, body, true);
+    }
 
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
@@ -130,6 +149,13 @@ export class ApiClient {
       'POST',
       `/v1/pairing/invitations/${encodeURIComponent(invitationId)}/respond`,
       { decision, deviceId },
+    );
+  }
+
+  cancelInvitation(invitationId: string) {
+    return this.request<{ cancelled: boolean; invitationId: string }>(
+      'POST',
+      `/v1/pairing/invitations/${encodeURIComponent(invitationId)}/cancel`,
     );
   }
 

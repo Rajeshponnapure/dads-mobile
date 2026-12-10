@@ -13,19 +13,35 @@ import type {
 import type { AudioRoute } from '../native/NativeModules';
 import type { MediaTelemetry, RemoteVideoKind, VideoQualityTier } from '../services/WebRTCManager';
 
+export type ConnectionPhase =
+  | 'INITIALIZING'
+  | 'AUTHENTICATING'
+  | 'SYNCHRONIZING'
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'DEGRADED'
+  | 'RECONNECTING'
+  | 'OFFLINE'
+  | 'ERROR';
+
 export interface AppState {
   isDarkTheme: boolean;
   toggleTheme: () => void;
 
-  // Auth & Device
+  // Auth & Device & Connection State Machine
   authReady: boolean;
   serverConnected: boolean;
+  deviceRegistered: boolean;
+  connectionPhase: ConnectionPhase;
+  initError: string | null;
   user: UserProfile | null;
   deviceId: string | null;
   capabilities: DeviceCapabilitySnapshot | null;
   devices: DeviceRecord[];
   setAuthReady: (ready: boolean) => void;
   setServerConnected: (connected: boolean) => void;
+  setDeviceRegistered: (registered: boolean) => void;
+  setConnectionPhase: (phase: ConnectionPhase, error?: string | null) => void;
   setUser: (user: UserProfile | null) => void;
   setDeviceId: (id: string) => void;
   setCapabilities: (cap: DeviceCapabilitySnapshot) => void;
@@ -37,6 +53,8 @@ export interface AppState {
   setRelationships: (rels: Array<TrustedRelationship & { online?: boolean; peer: PublicUserSummary }>) => void;
   setPeerOnline: (userId: string, online: boolean) => void;
   setIncomingInvitations: (invs: PairingInvitationSummary[]) => void;
+  addIncomingInvitation: (inv: PairingInvitationSummary) => void;
+  removeIncomingInvitation: (invitationId: string) => void;
 
   // Active Call & Video
   activeCall: CallRecord | null;
@@ -78,12 +96,17 @@ export const useAppStore = create<AppState>((set) => ({
 
   authReady: false,
   serverConnected: false,
+  deviceRegistered: false,
+  connectionPhase: 'INITIALIZING',
+  initError: null,
   user: null,
   deviceId: null,
   capabilities: null,
   devices: [],
   setAuthReady: (authReady) => set({ authReady }),
   setServerConnected: (serverConnected) => set({ serverConnected }),
+  setDeviceRegistered: (deviceRegistered) => set({ deviceRegistered }),
+  setConnectionPhase: (connectionPhase, initError = null) => set({ connectionPhase, initError }),
   setUser: (user) => set({ user }),
   setDeviceId: (deviceId) => set({ deviceId }),
   setCapabilities: (capabilities) => set({ capabilities }),
@@ -97,6 +120,16 @@ export const useAppStore = create<AppState>((set) => ({
       relationships: s.relationships.map((r) => (r.peer.userId === userId ? { ...r, online } : r)),
     })),
   setIncomingInvitations: (incomingInvitations) => set({ incomingInvitations }),
+  addIncomingInvitation: (inv) =>
+    set((s) => ({
+      incomingInvitations: s.incomingInvitations.some((i) => i.invitationId === inv.invitationId)
+        ? s.incomingInvitations
+        : [inv, ...s.incomingInvitations],
+    })),
+  removeIncomingInvitation: (invitationId) =>
+    set((s) => ({
+      incomingInvitations: s.incomingInvitations.filter((i) => i.invitationId !== invitationId),
+    })),
 
   activeCall: null,
   incomingCallCallerName: null,

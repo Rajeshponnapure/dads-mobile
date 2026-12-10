@@ -11,6 +11,7 @@ export interface VerifiedIdentity {
 export interface AuthVerifier {
   verifyIdToken(token: string): Promise<VerifiedIdentity>;
   revokeRefreshTokens(uid: string): Promise<void>;
+  deleteUser(uid: string): Promise<void>;
 }
 
 export class FirebaseAuthVerifier implements AuthVerifier {
@@ -28,6 +29,10 @@ export class FirebaseAuthVerifier implements AuthVerifier {
 
   async revokeRefreshTokens(uid: string): Promise<void> {
     await this.auth.revokeRefreshTokens(uid);
+  }
+
+  async deleteUser(uid: string): Promise<void> {
+    await this.auth.deleteUser(uid);
   }
 }
 

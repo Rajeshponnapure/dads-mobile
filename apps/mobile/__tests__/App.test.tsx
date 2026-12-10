@@ -34,3 +34,31 @@ test('Store tracks control feedback and peer presence updates cleanly', () => {
   useAppStore.getState().setControlStatusMessage(null);
   expect(useAppStore.getState().controlStatusMessage).toBeNull();
 });
+
+test('Connection state machine & incoming invitation deduplication behave deterministically', () => {
+  const store = useAppStore.getState();
+  store.setConnectionPhase('ERROR', 'Network timeout');
+  expect(useAppStore.getState().connectionPhase).toBe('ERROR');
+  expect(useAppStore.getState().initError).toBe('Network timeout');
+
+  store.setConnectionPhase('CONNECTED');
+  expect(useAppStore.getState().connectionPhase).toBe('CONNECTED');
+  expect(useAppStore.getState().initError).toBeNull();
+
+  store.setIncomingInvitations([]);
+  const inv = {
+    invitationId: 'inv_test_1',
+    issuerId: 'user_a',
+    issuerDisplayName: 'Rajesh',
+    issuerDeviceName: 'Pixel',
+    targetUserId: 'user_b',
+    status: 'PENDING' as const,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  store.addIncomingInvitation(inv);
+  store.addIncomingInvitation(inv);
+  expect(useAppStore.getState().incomingInvitations.length).toBe(1);
+  store.removeIncomingInvitation('inv_test_1');
+  expect(useAppStore.getState().incomingInvitations.length).toBe(0);
+});

@@ -2,10 +2,11 @@ import type { CallType } from '@remote-assist/shared-types';
 import type { Messaging } from 'firebase-admin/messaging';
 
 export interface PushPayload {
-  type: 'INCOMING_CALL' | 'CALL_CANCELLED' | 'REMOTE_REQUEST';
+  type: 'INCOMING_CALL' | 'CALL_CANCELLED' | 'REMOTE_REQUEST' | 'PAIRING_INVITATION';
   callId?: string;
   callType?: CallType;
   requestId?: string;
+  invitationId?: string;
   callerId?: string;
   callerDisplayName?: string;
   expiresAt?: string;
@@ -26,6 +27,7 @@ export class FcmNotificationSender implements NotificationSender {
     if (payload.callId) data.callId = payload.callId;
     if (payload.callType) data.callType = payload.callType;
     if (payload.requestId) data.requestId = payload.requestId;
+    if (payload.invitationId) data.invitationId = payload.invitationId;
     if (payload.callerId) data.callerId = payload.callerId;
     if (payload.callerDisplayName) data.callerDisplayName = payload.callerDisplayName;
     if (payload.expiresAt) data.expiresAt = payload.expiresAt;

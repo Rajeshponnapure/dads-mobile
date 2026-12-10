@@ -5,11 +5,13 @@ export class SignalingClient {
 
   connect(
     signalingUrl: string,
-    token: string,
+    getToken: (forceRefresh?: boolean) => Promise<string | null>,
     deviceId: string,
     handlers: {
       onConnect?: () => void;
       onDisconnect?: (reason: string) => void;
+      onConnectError?: (message: string) => void;
+      onReconnectAttempt?: (attempt: number) => void;
       onCallInvite?: (payload: unknown) => void;
       onCallAccept?: (payload: unknown) => void;
       onCallReject?: (payload: unknown) => void;
@@ -26,20 +28,41 @@ export class SignalingClient {
       onSessionStop?: (payload: unknown) => void;
       onPairingInvitation?: (payload: unknown) => void;
       onPairingAccepted?: (payload: unknown) => void;
+      onPairingCancelled?: (payload: unknown) => void;
       onDeviceRevoked?: (payload: unknown) => void;
     },
   ): void {
     this.disconnect();
+    let forceNextRefresh = false;
     const s = io(signalingUrl, {
-      transports: ['websocket'],
-      auth: { token, deviceId },
+      transports: ['websocket', 'polling'],
+      auth: (cb) => {
+        getToken(forceNextRefresh)
+          .then((freshToken) => {
+            forceNextRefresh = false;
+            cb({ token: freshToken ?? '', deviceId });
+          })
+          .catch(() => cb({ token: '', deviceId }));
+      },
       reconnection: true,
-      reconnectionAttempts: 10,
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
+      reconnectionDelayMax: 10000,
+      timeout: 20000,
     });
 
-    s.on('connect', () => handlers.onConnect?.());
+    s.on('connect', () => {
+      forceNextRefresh = false;
+      handlers.onConnect?.();
+    });
     s.on('disconnect', (r) => handlers.onDisconnect?.(r));
+    s.on('connect_error', (err) => {
+      forceNextRefresh = true;
+      handlers.onConnectError?.(err?.message ?? 'CONNECT_ERROR');
+    });
+    s.io.on('reconnect_attempt', (attempt) => {
+      handlers.onReconnectAttempt?.(attempt);
+    });
     s.on('call:invite', (p) => handlers.onCallInvite?.(p));
     s.on('call:accept', (p) => handlers.onCallAccept?.(p));
     s.on('call:reject', (p) => handlers.onCallReject?.(p));
@@ -56,6 +79,7 @@ export class SignalingClient {
     s.on('session:stop', (p) => handlers.onSessionStop?.(p));
     s.on('pairing:invitation', (p) => handlers.onPairingInvitation?.(p));
     s.on('pairing:accepted', (p) => handlers.onPairingAccepted?.(p));
+    s.on('pairing:cancelled', (p) => handlers.onPairingCancelled?.(p));
     s.on('device:revoked', (p) => handlers.onDeviceRevoked?.(p));
 
     this.socket = s;

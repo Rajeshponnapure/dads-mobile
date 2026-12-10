@@ -28,7 +28,7 @@ service cloud.firestore {
 
     // Trusted relationships: visible only to participants; all writes via backend
     match /relationships/{relationshipId} {
-      allow read: if isSignedIn() &&
+      allow read: if isSignedIn() && resource != null &&
         (resource.data.requesterId == request.auth.uid ||
          resource.data.recipientId == request.auth.uid);
       allow write: if false;
@@ -39,9 +39,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Call idempotency keys: backend-only
+    match /callIdempotency/{key} {
+      allow read, write: if false;
+    }
+
     // Calls: visible only to caller or callee; state transitions strictly backend-only (SEC-DP-02)
     match /calls/{callId} {
-      allow read: if isSignedIn() &&
+      allow read: if isSignedIn() && resource != null &&
         (resource.data.callerId == request.auth.uid ||
          resource.data.calleeId == request.auth.uid);
       allow write: if false;
@@ -49,7 +54,7 @@ service cloud.firestore {
 
     // Remote assistance requests: participant-scoped reads; backend-only writes
     match /remoteRequests/{requestId} {
-      allow read: if isSignedIn() &&
+      allow read: if isSignedIn() && resource != null &&
         (resource.data.requesterId == request.auth.uid ||
          resource.data.targetUserId == request.auth.uid);
       allow write: if false;
@@ -57,13 +62,14 @@ service cloud.firestore {
 
     // Remote sessions & consents: participant-scoped reads; backend-only writes
     match /remoteSessions/{sessionId} {
-      allow read: if isSignedIn() &&
+      allow read: if isSignedIn() && resource != null &&
         (resource.data.requesterId == request.auth.uid ||
          resource.data.targetUserId == request.auth.uid);
       allow write: if false;
 
       match /consents/{consentId} {
         allow read: if isSignedIn() &&
+          exists(/databases/$(database)/documents/remoteSessions/$(sessionId)) &&
           (get(/databases/$(database)/documents/remoteSessions/$(sessionId)).data.requesterId == request.auth.uid ||
            get(/databases/$(database)/documents/remoteSessions/$(sessionId)).data.targetUserId == request.auth.uid);
         allow write: if false;

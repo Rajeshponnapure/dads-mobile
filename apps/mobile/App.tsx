@@ -95,9 +95,9 @@ export default function App() {
     () =>
       new ApiClient(
         APP_CONFIG.apiBaseUrl,
-        async () => {
+        async (forceRefresh = false) => {
           const current = auth().currentUser;
-          return current ? current.getIdToken() : null;
+          return current ? current.getIdToken(forceRefresh) : null;
         },
         getOrCreateDeviceId,
       ),
@@ -169,85 +169,169 @@ export default function App() {
     );
   }, [signaling, webrtc]);
 
+  const refreshAllInFlightRef = useRef<Promise<void> | null>(null);
+
   const refreshAll = useCallback(async () => {
-    const devId = await getOrCreateDeviceId();
-    useAppStore.getState().setDeviceId(devId);
-    const cap = await refreshCapabilities();
-    const pushToken = await messaging().getToken().catch(() => null);
-
-    try {
-      // Register / reactivate this phone BEFORE fetching profile/calls so fresh sign-in after
-      // revocation unlocks cleanly and callers immediately see this phone as active.
-      await api.registerDevice({
-        deviceId: devId,
-        deviceName: `${cap.manufacturer} ${cap.model}`,
-        pushToken,
-        capabilityProfile: cap,
-      });
-
-      const [meRes, relsRes, invsRes, devsRes, activeCallsRes, pendingReqsRes, activeSessRes] = await Promise.all([
-        api.getMe(),
-        api.listRelationships(),
-        api.getIncomingInvitations(),
-        api.listDevices(),
-        api.getActiveCalls().catch(() => ({ calls: [] as CallRecord[], iceServers: [] as TurnIceServerConfig[] })),
-        api.getPendingRemoteRequests().catch(() => ({ requests: [] as RemoteAccessRequest[] })),
-        api.getActiveSessions().catch(() => ({ sessions: [] as RemoteSessionRecord[] })),
-      ]);
-      useAppStore.getState().setUser(meRes.user);
-      useAppStore.getState().setRelationships(relsRes.relationships);
-      useAppStore.getState().setIncomingInvitations(invsRes.invitations);
-      useAppStore.getState().setDevices(devsRes.devices);
-
-      if (activeCallsRes.iceServers && activeCallsRes.iceServers.length > 0) {
-        iceServersRef.current = activeCallsRes.iceServers;
-      }
-
-      const curCall = useAppStore.getState().activeCall;
-      const ringing = activeCallsRes.calls.find(
-        (c) => c.state === 'RINGING' && c.calleeId === meRes.user.userId,
-      );
-      const acceptedForCaller = activeCallsRes.calls.find(
-        (c) => c.state === 'ACCEPTED' && c.callerId === meRes.user.userId,
-      );
-      if (ringing && (!curCall || curCall.callId !== ringing.callId)) {
-        const peer = relsRes.relationships.find((r) => r.peer.userId === ringing.callerId)?.peer;
-        useAppStore.getState().setActiveCall(ringing, peer?.displayName ?? 'Trusted Contact');
-        navigate('Call');
-      } else if (acceptedForCaller && curCall && curCall.callId === acceptedForCaller.callId && curCall.state === 'RINGING') {
-        // Reconcile if caller briefly disconnected from Socket.IO and missed call:accept (BUG-012)
-        useAppStore.getState().setActiveCall(acceptedForCaller, useAppStore.getState().incomingCallCallerName);
-        const withVideo = acceptedForCaller.callType === 'video';
-        useAppStore.getState().setCameraOn(withVideo);
-        await webrtc.initPeerConnection(acceptedForCaller.callId, iceServersRef.current, withVideo, true);
-        await webrtc.createAndSendOffer(acceptedForCaller.callId);
-        const routes = await AudioRoutingBridge.getAvailableRoutes().catch(() => ['earpiece', 'speaker'] as AudioRoute[]);
-        useAppStore.getState().setAvailableAudioRoutes(routes);
-        syncForegroundNotification();
-      } else if (curCall && !activeCallsRes.calls.some((c) => c.callId === curCall.callId)) {
-        await IncomingCallBridge.stopRinging().catch(() => undefined);
-        useAppStore.getState().setActiveCall(null);
-        useAppStore.getState().setCameraOn(false);
-        await webrtc.cleanupAll();
-        syncForegroundNotification();
-      }
-
-      if (pendingReqsRes.requests.length > 0 && !useAppStore.getState().pendingRemoteRequest) {
-        useAppStore.getState().setPendingRemoteRequest(pendingReqsRes.requests[0]);
-      }
-
-      if (activeSessRes.sessions.length > 0) {
-        const latestSess = activeSessRes.sessions[0];
-        useAppStore.getState().setActiveSession(latestSess);
-      } else if (useAppStore.getState().activeSession) {
-        useAppStore.getState().setActiveSession(null);
-      }
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'DEVICE_REVOKED') {
-        await handleForceDeviceLogout();
-      }
-      throw err;
+    if (refreshAllInFlightRef.current) {
+      return refreshAllInFlightRef.current;
     }
+    const run = async () => {
+      const store = useAppStore.getState();
+      if (!store.user) {
+        store.setConnectionPhase('SYNCHRONIZING', null);
+      }
+
+      const devId = await getOrCreateDeviceId();
+      store.setDeviceId(devId);
+      const cap = await refreshCapabilities();
+      const pushToken = await messaging().getToken().catch(() => null);
+
+      try {
+        // 1. Register / reactivate device cleanly; never crash user profile loading on non-revocation device warning
+        let deviceOk = false;
+        let deviceWarning: string | null = null;
+        try {
+          await api.registerDevice({
+            deviceId: devId,
+            deviceName: `${cap.manufacturer} ${cap.model}`,
+            pushToken,
+            capabilityProfile: cap,
+          });
+          deviceOk = true;
+        } catch (regErr) {
+          if (regErr instanceof ApiError && regErr.code === 'DEVICE_REVOKED') {
+            await handleForceDeviceLogout();
+            return;
+          }
+          deviceWarning = regErr instanceof Error ? regErr.message : 'Device registration pending';
+        }
+        useAppStore.getState().setDeviceRegistered(deviceOk);
+
+        // 2. Always fetch core profile with bounded cold-start retry so UI never hangs on Connecting.../@loading
+        let meRes: { user: import('@remote-assist/shared-types').UserProfile } | null = null;
+        let lastErr: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            meRes = await api.getMe();
+            break;
+          } catch (err) {
+            if (err instanceof ApiError && err.code === 'DEVICE_REVOKED') {
+              await handleForceDeviceLogout();
+              return;
+            }
+            lastErr = err;
+            if (attempt === 0) {
+              await new Promise<void>((r) => setTimeout(r, 1200));
+            }
+          }
+        }
+
+        if (!meRes) {
+          const errMsg = lastErr instanceof Error ? lastErr.message : 'Could not load profile from server.';
+          const offline =
+            lastErr instanceof ApiError && (lastErr.code === 'NETWORK_ERROR' || lastErr.code === 'REQUEST_TIMEOUT');
+          useAppStore.getState().setConnectionPhase(offline ? 'OFFLINE' : 'ERROR', errMsg);
+          return;
+        }
+
+        useAppStore.getState().setUser(meRes.user);
+
+        // 3. Synchronize contacts, invitations, devices, active calls & sessions independently via allSettled
+        const [relsRes, invsRes, devsRes, activeCallsRes, pendingReqsRes, activeSessRes] = await Promise.allSettled([
+          api.listRelationships(),
+          api.getIncomingInvitations(),
+          api.listDevices(),
+          api.getActiveCalls(),
+          api.getPendingRemoteRequests(),
+          api.getActiveSessions(),
+        ]);
+
+        if (relsRes.status === 'fulfilled') {
+          useAppStore.getState().setRelationships(relsRes.value.relationships);
+        }
+        if (invsRes.status === 'fulfilled') {
+          useAppStore.getState().setIncomingInvitations(invsRes.value.invitations);
+        }
+        if (devsRes.status === 'fulfilled') {
+          useAppStore.getState().setDevices(devsRes.value.devices);
+        }
+
+        const activeCalls = activeCallsRes.status === 'fulfilled' ? activeCallsRes.value.calls : [];
+        const iceServers =
+          activeCallsRes.status === 'fulfilled' ? (activeCallsRes.value.iceServers ?? []) : [];
+        if (iceServers.length > 0) {
+          iceServersRef.current = iceServers;
+        }
+
+        const curCall = useAppStore.getState().activeCall;
+        const rels = useAppStore.getState().relationships;
+        const ringing = activeCalls.find((c) => c.state === 'RINGING' && c.calleeId === meRes.user.userId);
+        const acceptedForCaller = activeCalls.find(
+          (c) => c.state === 'ACCEPTED' && c.callerId === meRes.user.userId,
+        );
+
+        if (ringing && (!curCall || curCall.callId !== ringing.callId)) {
+          const peer = rels.find((r) => r.peer.userId === ringing.callerId)?.peer;
+          useAppStore.getState().setActiveCall(ringing, peer?.displayName ?? 'Trusted Contact');
+          navigate('Call');
+        } else if (
+          acceptedForCaller &&
+          curCall &&
+          curCall.callId === acceptedForCaller.callId &&
+          curCall.state === 'RINGING'
+        ) {
+          useAppStore.getState().setActiveCall(acceptedForCaller, useAppStore.getState().incomingCallCallerName);
+          const withVideo = acceptedForCaller.callType === 'video';
+          useAppStore.getState().setCameraOn(withVideo);
+          await webrtc.initPeerConnection(acceptedForCaller.callId, iceServersRef.current, withVideo, true);
+          await webrtc.createAndSendOffer(acceptedForCaller.callId);
+          const routes = await AudioRoutingBridge.getAvailableRoutes().catch(() => ['earpiece', 'speaker'] as AudioRoute[]);
+          useAppStore.getState().setAvailableAudioRoutes(routes);
+          syncForegroundNotification();
+        } else if (curCall && activeCallsRes.status === 'fulfilled' && !activeCalls.some((c) => c.callId === curCall.callId)) {
+          await IncomingCallBridge.stopRinging().catch(() => undefined);
+          useAppStore.getState().setActiveCall(null);
+          useAppStore.getState().setCameraOn(false);
+          await webrtc.cleanupAll();
+          syncForegroundNotification();
+        }
+
+        if (pendingReqsRes.status === 'fulfilled' && pendingReqsRes.value.requests.length > 0) {
+          if (!useAppStore.getState().pendingRemoteRequest) {
+            useAppStore.getState().setPendingRemoteRequest(pendingReqsRes.value.requests[0]);
+          }
+        }
+
+        if (activeSessRes.status === 'fulfilled') {
+          if (activeSessRes.value.sessions.length > 0) {
+            useAppStore.getState().setActiveSession(activeSessRes.value.sessions[0]);
+          } else if (useAppStore.getState().activeSession) {
+            useAppStore.getState().setActiveSession(null);
+          }
+        }
+
+        const latest = useAppStore.getState();
+        if (!deviceOk) {
+          latest.setConnectionPhase('DEGRADED', deviceWarning);
+        } else if (!latest.serverConnected) {
+          latest.setConnectionPhase('CONNECTING', null);
+        } else {
+          latest.setConnectionPhase('CONNECTED', null);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'DEVICE_REVOKED') {
+          await handleForceDeviceLogout();
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Synchronization failed';
+        useAppStore.getState().setConnectionPhase('ERROR', msg);
+      }
+    };
+
+    refreshAllInFlightRef.current = run().finally(() => {
+      refreshAllInFlightRef.current = null;
+    });
+    return refreshAllInFlightRef.current;
   }, [api, handleForceDeviceLogout, navigate, refreshCapabilities, syncForegroundNotification, webrtc]);
 
   const handleNativePendingCallAction = useCallback(async () => {
@@ -266,6 +350,8 @@ export default function App() {
       if (!firebaseUser) {
         signaling.disconnect();
         useAppStore.getState().setServerConnected(false);
+        useAppStore.getState().setDeviceRegistered(false);
+        useAppStore.getState().setConnectionPhase('AUTHENTICATING', null);
         await webrtc.cleanupAll();
         await IncomingCallBridge.stopRinging().catch(() => undefined);
         useAppStore.getState().setUser(null);
@@ -277,17 +363,69 @@ export default function App() {
         return;
       }
 
-      const token = await firebaseUser.getIdToken();
+      useAppStore.getState().setConnectionPhase('SYNCHRONIZING', null);
       const devId = await getOrCreateDeviceId();
       useAppStore.getState().setDeviceId(devId);
 
-      signaling.connect(APP_CONFIG.signalingUrl, token, devId, {
-        onConnect: () => useAppStore.getState().setServerConnected(true),
-        onDisconnect: () => useAppStore.getState().setServerConnected(false),
-        onPresenceUpdate: (p) => {
-          const payload = p as { userId: string; online: boolean };
-          useAppStore.getState().setPeerOnline(payload.userId, payload.online);
+      signaling.connect(
+        APP_CONFIG.signalingUrl,
+        async (forceRefresh = false) => {
+          const cur = auth().currentUser;
+          return cur ? cur.getIdToken(forceRefresh) : null;
         },
+        devId,
+        {
+          onConnect: () => {
+            const st = useAppStore.getState();
+            st.setServerConnected(true);
+            if (st.user && st.deviceRegistered) {
+              st.setConnectionPhase('CONNECTED', null);
+            }
+            // Resync pending invitations/calls upon socket connect/reconnect
+            refreshAll().catch(() => undefined);
+          },
+          onDisconnect: () => {
+            const st = useAppStore.getState();
+            st.setServerConnected(false);
+            if (st.user) {
+              st.setConnectionPhase('RECONNECTING', null);
+            }
+          },
+          onConnectError: (msg) => {
+            const st = useAppStore.getState();
+            st.setServerConnected(false);
+            if (msg === 'DEVICE_REVOKED') {
+              handleForceDeviceLogout().catch(() => undefined);
+              return;
+            }
+            if (st.user) {
+              st.setConnectionPhase('RECONNECTING', msg);
+            }
+          },
+          onReconnectAttempt: () => {
+            const st = useAppStore.getState();
+            if (st.user) {
+              st.setConnectionPhase('RECONNECTING', null);
+            }
+          },
+          onPresenceUpdate: (p) => {
+            const payload = p as { userId: string; online: boolean };
+            useAppStore.getState().setPeerOnline(payload.userId, payload.online);
+          },
+          onPairingInvitation: (p) => {
+            const inv = p as import('@remote-assist/shared-types').PairingInvitationSummary;
+            useAppStore.getState().addIncomingInvitation(inv);
+          },
+          onPairingCancelled: (p) => {
+            const payload = p as { invitationId?: string };
+            if (payload.invitationId) {
+              useAppStore.getState().removeIncomingInvitation(payload.invitationId);
+            }
+          },
+          onPairingAccepted: () => {
+            refreshAll().catch(() => undefined);
+            Alert.alert('Contact Paired', 'Your pairing invitation was accepted! You can now call or assist each other.');
+          },
         onCallInvite: (p) => {
           const payload = p as { call: CallRecord; callerDisplayName: string };
           useAppStore.getState().setActiveCall(payload.call, payload.callerDisplayName);
@@ -449,7 +587,11 @@ export default function App() {
     });
 
     const unsubFcm = messaging().onMessage(async (msg) => {
-      if (msg.data?.type === 'INCOMING_CALL' || msg.data?.type === 'REMOTE_REQUEST') {
+      if (
+        msg.data?.type === 'INCOMING_CALL' ||
+        msg.data?.type === 'REMOTE_REQUEST' ||
+        msg.data?.type === 'PAIRING_INVITATION'
+      ) {
         refreshAll().catch(() => undefined);
       } else if (msg.data?.type === 'CALL_CANCELLED') {
         await IncomingCallBridge.stopRinging().catch(() => undefined);

@@ -86,7 +86,7 @@ export async function buildApp(deps: AppDependencies): Promise<{
   };
 
   await registerUserDeviceRoutes(app, routeDeps);
-  await registerPairingRoutes(app, routeDeps);
+  await registerPairingRoutes(app, { ...routeDeps, notifications: deps.notifications });
   await registerAbuseRoutes(app, routeDeps);
   await registerCallRoutes(app, { ...routeDeps, notifications: deps.notifications });
   await registerRemoteSessionRoutes(app, { ...routeDeps, notifications: deps.notifications });

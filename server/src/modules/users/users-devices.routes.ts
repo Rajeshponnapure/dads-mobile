@@ -86,8 +86,26 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     }
     const uid = req.authUser!.uid;
     const existingDevices = await store.listUserDevices(uid);
-    const activeDevices = existingDevices.filter((d) => d.revokedAt === null);
-    const existing = existingDevices.find((d) => d.deviceId === parsed.data.deviceId);
+
+    // Deduplicate same-device entries (same pushToken or exact hardware/model replacement with no active distinct token)
+    const incomingPush = parsed.data.pushToken;
+    for (const d of existingDevices) {
+      if (d.deviceId === parsed.data.deviceId) continue;
+      const samePush = Boolean(incomingPush && d.pushToken && d.pushToken === incomingPush);
+      const samePhoneMetadata =
+        d.manufacturer === parsed.data.capabilityProfile.manufacturer &&
+        d.model === parsed.data.capabilityProfile.model &&
+        d.androidVersion === parsed.data.capabilityProfile.androidVersion &&
+        (d.revokedAt !== null || !d.pushToken || !incomingPush || d.pushToken === incomingPush);
+      if (samePush || samePhoneMetadata) {
+        await terminateDeviceAccess(uid, d.deviceId, new Date().toISOString());
+        await store.deleteDevice(uid, d.deviceId);
+      }
+    }
+
+    const remainingDevices = await store.listUserDevices(uid);
+    const activeDevices = remainingDevices.filter((d) => d.revokedAt === null);
+    const existing = remainingDevices.find((d) => d.deviceId === parsed.data.deviceId);
 
     if (existing?.revokedAt) {
       const revokedMs = Date.parse(existing.revokedAt);
@@ -102,10 +120,21 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     }
 
     if (!existing && activeDevices.length >= env.MAX_DEVICES_PER_USER) {
-      return reply.code(409).send({
-        error: 'DEVICE_LIMIT_REACHED',
-        message: `Maximum of ${env.MAX_DEVICES_PER_USER} active devices allowed`,
-      });
+      // Automatically retire oldest inactive device(s) matching oldest lastSeenAt so legitimate phone logins
+      // are never deadlocked on home screen (CON-001 / CON-003).
+      const sortedOldest = [...activeDevices].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt));
+      const toRetireCount = activeDevices.length - env.MAX_DEVICES_PER_USER + 1;
+      const retireNow = new Date().toISOString();
+      for (const stale of sortedOldest.slice(0, toRetireCount)) {
+        await store.saveDevice({ ...stale, revokedAt: retireNow, pushToken: null });
+        await terminateDeviceAccess(uid, stale.deviceId, retireNow);
+        await audit.record({
+          actorId: uid,
+          deviceId: stale.deviceId,
+          eventType: 'DEVICE_REVOKED',
+          metadata: { reason: 'AUTO_PRUNED_DEVICE_LIMIT' },
+        });
+      }
     }
 
     const now = new Date().toISOString();
@@ -253,9 +282,11 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     }
 
     await store.deleteUserAccountData(uid);
-    await verifier.revokeRefreshTokens(uid).catch(() => undefined);
+    // Permanently remove Firebase Auth account so email is freed immediately (not merely token-revoked)
+    await verifier.deleteUser(uid).catch(async () => {
+      await verifier.revokeRefreshTokens(uid).catch(() => undefined);
+    });
     signaling.disconnectUser(uid);
-    await audit.record({ actorId: uid, eventType: 'ACCOUNT_DELETED' });
 
     return { deleted: true };
   });

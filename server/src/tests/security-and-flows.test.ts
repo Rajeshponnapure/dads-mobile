@@ -9,6 +9,7 @@ import { generateIceServers } from '../modules/turn/turn.service.js';
 
 class TestAuthVerifier implements AuthVerifier {
   public revokedUids = new Set<string>();
+  public deletedUids = new Set<string>();
   public tokens = new Map<string, VerifiedIdentity>([
     ['tok_alice', { uid: 'user_alice', email: 'alice@example.com', authTime: Math.floor(Date.now() / 1000) }],
     ['tok_bob', { uid: 'user_bob', email: 'bob@example.com', authTime: Math.floor(Date.now() / 1000) }],
@@ -17,7 +18,7 @@ class TestAuthVerifier implements AuthVerifier {
 
   async verifyIdToken(token: string): Promise<VerifiedIdentity> {
     const id = this.tokens.get(token);
-    if (!id || this.revokedUids.has(id.uid)) {
+    if (!id || this.revokedUids.has(id.uid) || this.deletedUids.has(id.uid)) {
       throw new Error('Invalid or revoked token');
     }
     return id;
@@ -25,6 +26,10 @@ class TestAuthVerifier implements AuthVerifier {
 
   async revokeRefreshTokens(uid: string): Promise<void> {
     this.revokedUids.add(uid);
+  }
+
+  async deleteUser(uid: string): Promise<void> {
+    this.deletedUids.add(uid);
   }
 }
 
@@ -502,6 +507,152 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
   assert.equal(deleteRes.statusCode, 200);
   assert.equal(deleteRes.json().deleted, true);
   assert.equal(await store.getDevice('user_bob', 'dev_bob_2'), null);
+
+  await app.close();
+});
+
+test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + deduplication + approve, cancel, and MAX_DEVICES auto-prune', async () => {
+  const { app, store, verifier, notifications } = await createTestHarness();
+
+  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_alice' } });
+  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_bob' } });
+  await app.inject({
+    method: 'PUT',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { displayName: 'Rajesh Helper', publicHandle: 'rajesh_h', discoverable: true },
+  });
+  await app.inject({
+    method: 'PUT',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { displayName: 'Dad Redmi', publicHandle: 'dad_phone', discoverable: true },
+  });
+
+  // Simulate 5 older devices already registered on Mobile B (with distinct phone models), then logging in on a 6th device
+  for (let i = 1; i <= 5; i += 1) {
+    const regOld = await app.inject({
+      method: 'POST',
+      url: '/v1/devices/register',
+      headers: { authorization: 'Bearer tok_bob' },
+      payload: {
+        deviceId: `dev_bob_old_${i}`,
+        deviceName: `Old Phone ${i}`,
+        pushToken: `fcm_old_${i}`,
+        capabilityProfile: { ...sampleCapabilities, model: `Redmi Note ${i}` },
+      },
+    });
+    assert.equal(regOld.statusCode, 201);
+  }
+  const regSixth = await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { deviceId: 'dev_bob_stable', deviceName: 'Dad Current', pushToken: 'fcm_bob_cur', capabilityProfile: sampleCapabilities },
+  });
+  assert.equal(regSixth.statusCode, 201);
+
+  // Re-login on same physical phone (same pushToken or same model) deduplicates instead of creating multiple devices
+  const regSamePhoneReinstall = await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { deviceId: 'dev_bob_stable_v2', deviceName: 'Dad Current', pushToken: 'fcm_bob_cur', capabilityProfile: sampleCapabilities },
+  });
+  assert.equal(regSamePhoneReinstall.statusCode, 201);
+  const afterDedupDevs = await app.inject({ method: 'GET', url: '/v1/devices', headers: { authorization: 'Bearer tok_bob' } });
+  const matchingCur = (afterDedupDevs.json().devices as Array<{ deviceId: string }>).filter((d) =>
+    d.deviceId.startsWith('dev_bob_stable'),
+  );
+  assert.equal(matchingCur.length, 1);
+
+  const bobDevsRes = await app.inject({ method: 'GET', url: '/v1/devices', headers: { authorization: 'Bearer tok_bob' } });
+  const bobActiveDevs = (bobDevsRes.json().devices as Array<{ revokedAt: string | null }>).filter((d) => d.revokedAt === null);
+  assert.equal(bobActiveDevs.length, 5);
+
+  await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { deviceId: 'dev_alice_stable', deviceName: 'Alice Current', pushToken: 'fcm_alice_cur', capabilityProfile: sampleCapabilities },
+  });
+
+  // Search works with leading '@' and displayName/partial handle
+  const searchAt = await app.inject({
+    method: 'GET',
+    url: '/v1/users/search?q=@dad_phone',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  assert.equal(searchAt.statusCode, 200);
+  assert.equal(searchAt.json().users.length, 1);
+
+  // Direct Invite persists, sends FCM PAIRING_INVITATION, deduplicates repeat sends, and supports cancel & re-invite
+  const inv1 = await app.inject({
+    method: 'POST',
+    url: '/v1/pairing/invitations',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { issuerDeviceId: 'dev_alice_stable', targetUserId: 'user_bob', mode: 'DIRECT_INVITE' },
+  });
+  assert.equal(inv1.statusCode, 201);
+  assert.ok(notifications.dispatched.some((d) => d.payload.type === 'PAIRING_INVITATION'));
+
+  const invDup = await app.inject({
+    method: 'POST',
+    url: '/v1/pairing/invitations',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { issuerDeviceId: 'dev_alice_stable', targetUserId: 'user_bob', mode: 'DIRECT_INVITE' },
+  });
+  assert.equal(invDup.statusCode, 200);
+  assert.equal(invDup.json().invitation.invitationId, inv1.json().invitation.invitationId);
+
+  const bobIncoming = await app.inject({
+    method: 'GET',
+    url: '/v1/pairing/invitations/incoming',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
+  assert.equal(bobIncoming.statusCode, 200);
+  assert.equal(bobIncoming.json().invitations.length, 1);
+
+  const approveDirect = await app.inject({
+    method: 'POST',
+    url: `/v1/pairing/invitations/${inv1.json().invitation.invitationId}/respond`,
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { decision: 'APPROVE', deviceId: 'dev_bob_stable_v2' },
+  });
+  assert.equal(approveDirect.statusCode, 200);
+  assert.equal(approveDirect.json().status, 'ACCEPTED');
+
+  // Re-inviting already-paired user returns 409 ALREADY_PAIRED
+  const invAfterPaired = await app.inject({
+    method: 'POST',
+    url: '/v1/pairing/invitations',
+    headers: { authorization: 'Bearer tok_alice' },
+    payload: { issuerDeviceId: 'dev_alice_stable', targetUserId: 'user_bob', mode: 'DIRECT_INVITE' },
+  });
+  assert.equal(invAfterPaired.statusCode, 409);
+
+  // Verify audit, blocks CRUD, and full account deletion (database wipe + Auth user removal)
+  const auditRes = await app.inject({ method: 'GET', url: '/v1/audit/me', headers: { authorization: 'Bearer tok_alice' } });
+  assert.equal(auditRes.statusCode, 200);
+  assert.ok(auditRes.json().events.length > 0);
+
+  const blockEve = await app.inject({ method: 'POST', url: '/v1/blocks/user_eve', headers: { authorization: 'Bearer tok_alice' } });
+  assert.equal(blockEve.statusCode, 200);
+  const blocksList = await app.inject({ method: 'GET', url: '/v1/blocks', headers: { authorization: 'Bearer tok_alice' } });
+  assert.equal(blocksList.json().blocks.length, 1);
+  const unblockEve = await app.inject({ method: 'DELETE', url: '/v1/blocks/user_eve', headers: { authorization: 'Bearer tok_alice' } });
+  assert.equal(unblockEve.statusCode, 200);
+
+  const delAccount = await app.inject({
+    method: 'DELETE',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
+  assert.equal(delAccount.statusCode, 200);
+  assert.equal(delAccount.json().deleted, true);
+  assert.equal(await store.getUser('user_bob'), null);
+  assert.equal((await store.listUserDevices('user_bob')).length, 0);
+  assert.equal(verifier.deletedUids.has('user_bob'), true);
 
   await app.close();
 });

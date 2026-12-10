@@ -7,7 +7,12 @@ import {
   RespondPairingInvitationSchema,
 } from '@remote-assist/validation';
 import type { RouteDeps } from '../users/users-devices.routes.js';
+import type { NotificationSender } from '../notifications/fcm.service.js';
 import type { StoredPairingInvitation } from '../../store/data-store.js';
+
+export interface PairingRouteDeps extends RouteDeps {
+  notifications?: NotificationSender;
+}
 
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PAIRING_TTL_MS = 10 * 60 * 1000;
@@ -38,8 +43,8 @@ function toSummary(inv: StoredPairingInvitation): PairingInvitationSummary {
   };
 }
 
-export async function registerPairingRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
-  const { store, audit, env, signaling, authenticate } = deps;
+export async function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDeps): Promise<void> {
+  const { store, audit, env, signaling, notifications, authenticate } = deps;
 
   app.post('/v1/pairing/invitations', { preHandler: authenticate as never }, async (req, reply) => {
     const parsed = CreatePairingInvitationSchema.safeParse(req.body);
@@ -57,6 +62,10 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: RouteDep
       if (parsed.data.targetUserId === uid) {
         return reply.code(400).send({ error: 'INVALID_TARGET', message: 'Cannot pair with yourself' });
       }
+      const existingRel = await store.findActiveRelationship(uid, parsed.data.targetUserId);
+      if (existingRel) {
+        return reply.code(409).send({ error: 'ALREADY_PAIRED', message: 'You are already paired with this user' });
+      }
       const blocked = await store.isBlockedEitherWay(uid, parsed.data.targetUserId);
       if (blocked) {
         // SEC-PR-03: Uniform non-revealing response
@@ -67,6 +76,34 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: RouteDep
             expiresAt: new Date(Date.now() + PAIRING_TTL_MS).toISOString(),
           },
         });
+      }
+
+      // Deduplicate active pending invitation to the same target user and re-dispatch notifications
+      const targetPending = await store.listPendingInvitationsForUser(parsed.data.targetUserId);
+      const existingPending = targetPending.find(
+        (p) => p.issuerId === uid && new Date(p.expiresAt).getTime() > Date.now(),
+      );
+      if (existingPending) {
+        const summary = toSummary(existingPending);
+        signaling.emitToUser(parsed.data.targetUserId, 'pairing:invitation', summary);
+        if (notifications) {
+          const targetDevs = await store.listUserDevices(parsed.data.targetUserId);
+          const tokens = targetDevs
+            .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+            .map((d) => d.pushToken as string);
+          if (tokens.length > 0) {
+            await notifications
+              .sendToTokens(tokens, {
+                type: 'PAIRING_INVITATION',
+                invitationId: summary.invitationId,
+                callerId: uid,
+                callerDisplayName: issuer?.displayName ?? 'User',
+                expiresAt: summary.expiresAt,
+              })
+              .catch(() => undefined);
+          }
+        }
+        return reply.code(200).send({ invitation: summary, deduplicated: true });
       }
     }
 
@@ -106,7 +143,25 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: RouteDep
     });
 
     if (invitation.targetUserId) {
-      signaling.emitToUser(invitation.targetUserId, 'pairing:invitation', toSummary(invitation));
+      const summary = toSummary(invitation);
+      signaling.emitToUser(invitation.targetUserId, 'pairing:invitation', summary);
+      if (notifications) {
+        const targetDevs = await store.listUserDevices(invitation.targetUserId);
+        const tokens = targetDevs
+          .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+          .map((d) => d.pushToken as string);
+        if (tokens.length > 0) {
+          await notifications
+            .sendToTokens(tokens, {
+              type: 'PAIRING_INVITATION',
+              invitationId: summary.invitationId,
+              callerId: uid,
+              callerDisplayName: issuer?.displayName ?? 'User',
+              expiresAt: summary.expiresAt,
+            })
+            .catch(() => undefined);
+        }
+      }
     }
 
     return reply.code(201).send({
@@ -120,6 +175,21 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: RouteDep
     const nowMs = Date.now();
     const active = pending.filter((p) => new Date(p.expiresAt).getTime() > nowMs);
     return { invitations: active.map(toSummary) };
+  });
+
+  app.post('/v1/pairing/invitations/:id/cancel', { preHandler: authenticate as never }, async (req, reply) => {
+    const uid = req.authUser!.uid;
+    const { id } = req.params as { id: string };
+    const inv = await store.getPairingInvitation(id);
+    if (!inv || inv.issuerId !== uid || inv.status !== 'PENDING') {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Pending invitation not found' });
+    }
+    const cancelled = { ...inv, status: 'EXPIRED' as const, consumedAt: new Date().toISOString() };
+    await store.savePairingInvitation(cancelled);
+    if (inv.targetUserId) {
+      signaling.emitToUser(inv.targetUserId, 'pairing:cancelled', { invitationId: id });
+    }
+    return { cancelled: true, invitationId: id };
   });
 
   // SEC-PR-01 to SEC-PR-04: Redeem one-time code with expiry, single-use, attempt limit, anti-enumeration

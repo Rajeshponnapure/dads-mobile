@@ -109,6 +109,29 @@ export function AppNavigator({
   const activeCall = useAppStore((s) => s.activeCall);
   const activeSession = useAppStore((s) => s.activeSession);
   const pendingRemoteRequest = useAppStore((s) => s.pendingRemoteRequest);
+  const incomingInvitations = useAppStore((s) => s.incomingInvitations);
+  const deviceId = useAppStore((s) => s.deviceId);
+  const [respondingInvId, setRespondingInvId] = useState<string | null>(null);
+  const isAuthFlow = ['Splash', 'Onboarding', 'Disclosures', 'Auth'].includes(route);
+  const isTabRoot = ['Home', 'Pairing', 'History', 'Settings'].includes(route);
+  const showBack = !isAuthFlow && !isTabRoot;
+  const showBottomTabs = !isAuthFlow && route !== 'Call' && route !== 'RemoteViewer';
+  const firstInvite =
+    !pendingRemoteRequest && !activeCall && !isAuthFlow && incomingInvitations.length > 0
+      ? incomingInvitations[0]
+      : null;
+
+  const respondInvitationModal = async (invId: string, decision: 'APPROVE' | 'REJECT') => {
+    if (!deviceId) return;
+    setRespondingInvId(invId);
+    try {
+      await api.respondToInvitation(invId, decision, deviceId);
+      useAppStore.getState().removeIncomingInvitation(invId);
+      await actions.refreshAll().catch(() => undefined);
+    } finally {
+      setRespondingInvId(null);
+    }
+  };
 
   // Instruction 5: Prevent Android system Back / gesture / Accessibility Back from closing the app unexpectedly
   useEffect(() => {
@@ -139,11 +162,6 @@ export function AppNavigator({
     });
     return () => sub.remove();
   }, [activeCall, activeSession, goBack, lastBackPress, route]);
-
-  const isAuthFlow = ['Splash', 'Onboarding', 'Disclosures', 'Auth'].includes(route);
-  const isTabRoot = ['Home', 'Pairing', 'History', 'Settings'].includes(route);
-  const showBack = !isAuthFlow && !isTabRoot;
-  const showBottomTabs = !isAuthFlow && route !== 'Call' && route !== 'RemoteViewer';
 
   return (
     <View style={[styles.shell, { backgroundColor: theme.colors.background }]}>
@@ -371,6 +389,52 @@ export function AppNavigator({
                   />
                 )}
                 <AppButton title="Decline Request" variant="danger" onPress={actions.rejectAssistance} />
+              </View>
+            </View>
+          </View>
+        )}
+      </Modal>
+
+      {/* Global Incoming Pairing Invitation Popup Modal (INV-002) */}
+      <Modal
+        visible={Boolean(firstInvite)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (firstInvite) respondInvitationModal(firstInvite.invitationId, 'REJECT');
+        }}
+      >
+        {firstInvite && (
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.primary }]}>
+              <View style={styles.modalHeader}>
+                <Avatar name={firstInvite.issuerDisplayName} size={48} />
+                <View style={styles.content}>
+                  <Text style={[styles.modalTitle, { color: theme.colors.text }]}>
+                    Trusted Contact Invitation
+                  </Text>
+                  <Text style={{ color: theme.colors.textSecondary }}>
+                    From {firstInvite.issuerDisplayName} ({firstInvite.issuerDeviceName})
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={{ color: theme.colors.text, fontSize: 14 }}>
+                Accepting adds {firstInvite.issuerDisplayName} as a trusted contact so you can call each other. Screen sharing and remote control still require separate consent every time.
+              </Text>
+
+              <View style={styles.modalActions}>
+                <AppButton
+                  title="Accept & Pair"
+                  loading={respondingInvId === firstInvite.invitationId}
+                  onPress={() => respondInvitationModal(firstInvite.invitationId, 'APPROVE')}
+                />
+                <AppButton
+                  title="Decline"
+                  variant="danger"
+                  disabled={respondingInvId === firstInvite.invitationId}
+                  onPress={() => respondInvitationModal(firstInvite.invitationId, 'REJECT')}
+                />
               </View>
             </View>
           </View>

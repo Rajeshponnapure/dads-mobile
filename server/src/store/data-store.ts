@@ -114,14 +114,18 @@ export class InMemoryDataStore implements DataStore {
   }
 
   async searchDiscoverableUsers(query: string, excludeUserId: string): Promise<UserProfile[]> {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().replace(/^@+/, '').toLowerCase();
     if (!q) return [];
     const results: UserProfile[] = [];
     for (const u of this.users.values()) {
       if (u.userId === excludeUserId || !u.discoverable || u.status === 'DELETED' || u.status === 'SUSPENDED') {
         continue;
       }
-      if (u.publicHandle.toLowerCase() === q || u.displayName.toLowerCase().includes(q)) {
+      if (
+        u.publicHandle.toLowerCase() === q ||
+        u.publicHandle.toLowerCase().includes(q) ||
+        u.displayName.toLowerCase().includes(q)
+      ) {
         results.push(structuredClone(u));
       }
       if (results.length >= 20) break;
@@ -345,28 +349,34 @@ export class InMemoryDataStore implements DataStore {
   }
 
   async deleteUserAccountData(userId: string): Promise<void> {
-    const now = new Date().toISOString();
-    const existing = this.users.get(userId);
-    if (existing) {
-      this.users.set(userId, {
-        ...existing,
-        displayName: 'Deleted User',
-        publicHandle: `deleted_${userId.slice(0, 8)}`,
-        discoverable: false,
-        status: 'DELETED',
-        deletedAt: now,
-      });
-    }
+    this.users.delete(userId);
     for (const [k, d] of this.devices.entries()) {
-      if (d.userId === userId) {
-        this.devices.set(k, { ...d, revokedAt: now });
+      if (d.userId === userId) this.devices.delete(k);
+    }
+    for (const [k, r] of this.relationships.entries()) {
+      if (r.requesterId === userId || r.recipientId === userId) this.relationships.delete(k);
+    }
+    for (const [k, inv] of this.invitations.entries()) {
+      if (inv.issuerId === userId || inv.targetUserId === userId) this.invitations.delete(k);
+    }
+    for (const [k, b] of this.blocks.entries()) {
+      if (b.blockerId === userId || b.blockedUserId === userId) this.blocks.delete(k);
+    }
+    for (const [k, req] of this.remoteRequests.entries()) {
+      if (req.requesterId === userId || req.targetUserId === userId) this.remoteRequests.delete(k);
+    }
+    for (const [k, s] of this.remoteSessions.entries()) {
+      if (s.requesterId === userId || s.targetUserId === userId) {
+        this.remoteSessions.delete(k);
+        for (const [ck, c] of this.consents.entries()) {
+          if (c.sessionId === s.sessionId) this.consents.delete(ck);
+        }
       }
     }
-    for (const [id, rel] of this.relationships.entries()) {
-      if (rel.requesterId === userId || rel.recipientId === userId) {
-        this.relationships.set(id, { ...rel, status: 'REMOVED', revokedAt: now });
-      }
+    for (const [k, c] of this.calls.entries()) {
+      if (c.callerId === userId || c.calleeId === userId) this.calls.delete(k);
     }
+    this.audits = this.audits.filter((a) => a.actorId !== userId);
   }
 }
 
@@ -383,17 +393,24 @@ export class FirestoreDataStore implements DataStore {
   }
 
   async searchDiscoverableUsers(query: string, excludeUserId: string): Promise<UserProfile[]> {
-    const q = query.trim().toLowerCase();
+    const q = query.trim().replace(/^@+/, '').toLowerCase();
     if (!q) return [];
+    // Single-field query on discoverable == true avoids requiring composite indexes and supports handle/name matching
     const snap = await this.db
       .collection('users')
       .where('discoverable', '==', true)
-      .where('publicHandle', '==', q)
-      .limit(10)
+      .limit(100)
       .get();
     return snap.docs
       .map((d) => d.data() as UserProfile)
-      .filter((u) => u.userId !== excludeUserId && u.status !== 'DELETED' && u.status !== 'SUSPENDED');
+      .filter(
+        (u) =>
+          u.userId !== excludeUserId &&
+          u.status !== 'DELETED' &&
+          u.status !== 'SUSPENDED' &&
+          (u.publicHandle.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q)),
+      )
+      .slice(0, 20);
   }
 
   async getDevice(userId: string, deviceId: string): Promise<DeviceRecord | null> {
@@ -442,9 +459,12 @@ export class FirestoreDataStore implements DataStore {
     const snap = await this.db
       .collection('pairingInvitations')
       .where('targetUserId', '==', userId)
-      .where('status', '==', 'PENDING')
+      .limit(50)
       .get();
-    return snap.docs.map((d) => d.data() as StoredPairingInvitation);
+    return snap.docs
+      .map((d) => d.data() as StoredPairingInvitation)
+      .filter((inv) => inv.status === 'PENDING')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async saveRelationship(rel: TrustedRelationship): Promise<void> {
@@ -648,18 +668,38 @@ export class FirestoreDataStore implements DataStore {
   }
 
   async deleteUserAccountData(userId: string): Promise<void> {
-    const now = new Date().toISOString();
-    await this.db.collection('users').doc(userId).set(
-      {
-        displayName: 'Deleted User',
-        publicHandle: `deleted_${userId.slice(0, 8)}`,
-        discoverable: false,
-        status: 'DELETED',
-        deletedAt: now,
-      },
-      { merge: true },
-    );
+    const deleteQueryDocs = async (snapPromise: Promise<FirebaseFirestore.QuerySnapshot>) => {
+      const snap = await snapPromise;
+      await Promise.all(snap.docs.map((d) => d.ref.delete()));
+    };
+
     const devicesSnap = await this.db.collection('users').doc(userId).collection('devices').get();
-    await Promise.all(devicesSnap.docs.map((d) => d.ref.set({ revokedAt: now }, { merge: true })));
+    await Promise.all(devicesSnap.docs.map((d) => d.ref.delete()));
+    await this.db.collection('users').doc(userId).delete();
+
+    await Promise.all([
+      deleteQueryDocs(this.db.collection('relationships').where('requesterId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('relationships').where('recipientId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('pairingInvitations').where('issuerId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('pairingInvitations').where('targetUserId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('blocks').where('blockerId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('blocks').where('blockedUserId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('remoteRequests').where('requesterId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('remoteRequests').where('targetUserId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('calls').where('callerId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('calls').where('calleeId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('abuseReports').where('reporterId', '==', userId).get()),
+      deleteQueryDocs(this.db.collection('auditEvents').where('actorId', '==', userId).get()),
+    ]);
+
+    const [sess1, sess2] = await Promise.all([
+      this.db.collection('remoteSessions').where('requesterId', '==', userId).get(),
+      this.db.collection('remoteSessions').where('targetUserId', '==', userId).get(),
+    ]);
+    for (const sDoc of [...sess1.docs, ...sess2.docs]) {
+      const consentsSnap = await sDoc.ref.collection('consents').get();
+      await Promise.all(consentsSnap.docs.map((c) => c.ref.delete()));
+      await sDoc.ref.delete();
+    }
   }
 }
