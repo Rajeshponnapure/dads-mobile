@@ -251,9 +251,15 @@ export default function App() {
           user: import('@remote-assist/shared-types').UserProfile;
         } | null = null;
         let lastErr: unknown = null;
+        const draftProfile = useAppStore.getState().pendingSignupProfile;
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
-            meRes = await api.getMe();
+            if (draftProfile) {
+              meRes = await api.updateProfile(draftProfile);
+              useAppStore.getState().setPendingSignupProfile(null);
+            } else {
+              meRes = await api.getMe();
+            }
             break;
           } catch (err) {
             if (err instanceof ApiError && err.code === 'DEVICE_REVOKED') {
@@ -681,12 +687,10 @@ export default function App() {
             };
             const cur = useAppStore.getState().activeSession;
             if (cur) {
-              useAppStore
-                .getState()
-                .setActiveSession({
-                  ...cur,
-                  activeCapabilities: payload.activeCapabilities,
-                });
+              useAppStore.getState().setActiveSession({
+                ...cur,
+                activeCapabilities: payload.activeCapabilities,
+              });
               if (payload.capability === 'remote_control') {
                 webrtc
                   .openControlDataChannel(cur.sessionId)
@@ -704,12 +708,10 @@ export default function App() {
             };
             const cur = useAppStore.getState().activeSession;
             if (cur) {
-              useAppStore
-                .getState()
-                .setActiveSession({
-                  ...cur,
-                  activeCapabilities: payload.activeCapabilities,
-                });
+              useAppStore.getState().setActiveSession({
+                ...cur,
+                activeCapabilities: payload.activeCapabilities,
+              });
             }
             if (payload.capability === 'remote_control') {
               webrtc.disableRemoteControl().catch(() => undefined);

@@ -13,6 +13,7 @@ import {
   AppButton,
   Avatar,
   Card,
+  FadeSlideIn,
   ScreenContainer,
   StatusBadge,
   useTheme,
@@ -169,20 +170,24 @@ export function RemoteViewerScreen({
   if (!activeSession) {
     return (
       <ScreenContainer>
-        <Card>
-          <Text style={[styles.heading, { color: theme.colors.text }]}>
-            No Active Remote Session
-          </Text>
-          <Text style={{ color: theme.colors.textSecondary }}>
-            Start a call and request remote assistance to view or control a
-            device.
-          </Text>
-          <AppButton
-            title="Return to Call View"
-            variant="outline"
-            onPress={onBackToCall}
-          />
-        </Card>
+        <FadeSlideIn>
+          <Card>
+            <Text style={[styles.heading, { color: theme.colors.text }]}>
+              No Active Remote Session
+            </Text>
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
+              Start a call and request remote assistance to view or control a
+              device.
+            </Text>
+            <AppButton
+              title="Return to Call View"
+              variant="outline"
+              onPress={onBackToCall}
+            />
+          </Card>
+        </FadeSlideIn>
       </ScreenContainer>
     );
   }
@@ -207,93 +212,98 @@ export function RemoteViewerScreen({
   if (isDeviceOwner) {
     return (
       <ScreenContainer>
-        <Card>
-          <View style={styles.ownerHeader}>
-            <Avatar name={peerName} size={52} />
-            <View style={styles.flex}>
-              <Text style={[styles.heading, { color: theme.colors.text }]}>
-                {peerName}
-              </Text>
-              <Text style={{ color: theme.colors.textSecondary }}>
-                Connected Helper • Session {formatTimer(sessionSec)}
-              </Text>
+        <FadeSlideIn>
+          <Card>
+            <View style={styles.ownerHeader}>
+              <Avatar name={peerName} size={50} />
+              <View style={styles.flex}>
+                <Text style={[styles.heading, { color: theme.colors.text }]}>
+                  {peerName}
+                </Text>
+                <Text
+                  style={[
+                    styles.metaText,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  Connected Helper · {formatTimer(sessionSec)}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          <View style={styles.badgeRow}>
-            <StatusBadge
-              label={
-                screenActive
-                  ? 'Your Screen Is Being Shared'
-                  : 'Screen Sharing Off'
-              }
-              tone={screenActive ? 'warning' : 'neutral'}
-            />
-            <StatusBadge
-              label={
-                controlActive
-                  ? 'Remote Gestures Enabled'
-                  : 'Remote Gestures Disabled'
-              }
-              tone={controlActive ? 'error' : 'neutral'}
-            />
-          </View>
+            <View style={styles.badgeRow}>
+              <StatusBadge
+                label={
+                  screenActive ? 'Your Screen Is Live' : 'Screen Sharing Paused'
+                }
+                tone={screenActive ? 'warning' : 'neutral'}
+              />
+              <StatusBadge
+                label={
+                  controlActive ? 'Touch Control Enabled' : 'Touch Control Off'
+                }
+                tone={controlActive ? 'error' : 'neutral'}
+              />
+            </View>
 
-          {activeSession.approvedCapabilities.includes('screen_share') &&
-            !screenActive && (
+            {activeSession.approvedCapabilities.includes('screen_share') &&
+              !screenActive && (
+                <AppButton
+                  title="Start Screen Sharing (System Prompt)"
+                  onPress={onStartScreenShare}
+                />
+              )}
+
+            {screenActive && (
               <AppButton
-                title="Start Screen Sharing (System Prompt)"
-                onPress={onStartScreenShare}
+                title="Stop Sharing My Screen"
+                variant="danger"
+                onPress={onStopScreenShare}
               />
             )}
 
-          {screenActive && (
-            <AppButton
-              title="Stop Sharing My Screen"
-              variant="danger"
-              onPress={onStopScreenShare}
-            />
-          )}
+            {activeSession.approvedCapabilities.includes('remote_control') &&
+              screenActive &&
+              !controlActive &&
+              (accessibilityConnected ? (
+                <AppButton
+                  title="Allow Remote Gestures (This Session)"
+                  variant="secondary"
+                  onPress={onEnableRemoteControl}
+                />
+              ) : (
+                <AppButton
+                  title="Enable Accessibility in Android Settings"
+                  variant="outline"
+                  onPress={() =>
+                    DeviceCapabilitiesBridge.openAccessibilitySettings()
+                  }
+                />
+              ))}
 
-          {activeSession.approvedCapabilities.includes('remote_control') &&
-            screenActive &&
-            !controlActive &&
-            (accessibilityConnected ? (
+            {controlActive && (
               <AppButton
-                title="Allow Remote Gestures (This Session)"
-                variant="secondary"
-                onPress={onEnableRemoteControl}
+                title="Disable Remote Control Immediately"
+                variant="danger"
+                onPress={onDisableRemoteControl}
               />
-            ) : (
-              <AppButton
-                title="Enable Accessibility in Android Settings"
-                variant="outline"
-                onPress={() =>
-                  DeviceCapabilitiesBridge.openAccessibilitySettings()
-                }
-              />
-            ))}
+            )}
 
-          {controlActive && (
-            <AppButton
-              title="Disable Remote Control Immediately"
-              variant="danger"
-              onPress={onDisableRemoteControl}
+            <View
+              style={[styles.divider, { backgroundColor: theme.colors.border }]}
             />
-          )}
-
-          <View style={styles.divider} />
-          <AppButton
-            title="End Entire Remote Session"
-            variant="danger"
-            onPress={onRevokeSession}
-          />
-          <AppButton
-            title="Back to Voice / Video Call"
-            variant="outline"
-            onPress={onBackToCall}
-          />
-        </Card>
+            <AppButton
+              title="End Entire Remote Session"
+              variant="danger"
+              onPress={onRevokeSession}
+            />
+            <AppButton
+              title="Back to Voice / Video Call"
+              variant="outline"
+              onPress={onBackToCall}
+            />
+          </Card>
+        </FadeSlideIn>
       </ScreenContainer>
     );
   }
@@ -308,10 +318,12 @@ export function RemoteViewerScreen({
               <Text style={[styles.subheading, { color: theme.colors.text }]}>
                 Viewing {peerName}'s Screen
               </Text>
-              <Text style={{ color: theme.colors.textSecondary }}>
-                {formatTimer(sessionSec)} • {qualityTier}
+              <Text
+                style={[styles.metaText, { color: theme.colors.textSecondary }]}
+              >
+                {formatTimer(sessionSec)} · {qualityTier}
                 {telemetry
-                  ? ` • ${telemetry.rttMs}ms (${telemetry.candidateType})`
+                  ? ` · ${telemetry.rttMs}ms (${telemetry.candidateType})`
                   : ''}
               </Text>
             </View>
@@ -323,7 +335,7 @@ export function RemoteViewerScreen({
 
           <View style={styles.badgeRow}>
             <AppButton
-              title={fullScreen ? 'Exit Full Screen' : 'Full Screen'}
+              title="Full Screen"
               variant="outline"
               compact
               onPress={() => setFullScreen(true)}
@@ -335,6 +347,12 @@ export function RemoteViewerScreen({
               onPress={() =>
                 setFitMode(m => (m === 'contain' ? 'cover' : 'contain'))
               }
+            />
+            <AppButton
+              title="Call Audio"
+              variant="tonal"
+              compact
+              onPress={onBackToCall}
             />
             <AppButton
               title="End Session"
@@ -376,7 +394,7 @@ export function RemoteViewerScreen({
                 : `Waiting for ${peerName} to start screen sharing`}
             </Text>
             <Text style={styles.waitingDesc}>
-              {peerName} must accept the Android screen-capture prompt on their
+              {peerName} must accept Android's screen-capture prompt on their
               phone.
             </Text>
           </View>
@@ -412,7 +430,7 @@ export function RemoteViewerScreen({
               { backgroundColor: theme.colors.surface },
             ]}
           >
-            <Text style={{ color: theme.colors.text, fontWeight: '700' }}>
+            <Text style={[styles.exitFullText, { color: theme.colors.text }]}>
               Exit Full Screen
             </Text>
           </TouchableOpacity>
@@ -425,14 +443,18 @@ export function RemoteViewerScreen({
             Remote Interaction Toolbar
           </Text>
           {controlStatusMessage && (
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
+            <Text
+              style={[styles.metaText, { color: theme.colors.textSecondary }]}
+            >
               Control status: {controlStatusMessage}
             </Text>
           )}
           {!controlActive ? (
-            <Text style={{ color: theme.colors.textSecondary }}>
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
               View-only mode. The device owner must enable Accessibility and
-              grant session control consent before gestures are active.
+              approve session touch control before gestures become active.
             </Text>
           ) : (
             <>
@@ -455,7 +477,7 @@ export function RemoteViewerScreen({
               </View>
               <View style={styles.badgeRow}>
                 <AppButton
-                  title="◀ Back"
+                  title="Back"
                   variant="secondary"
                   compact
                   onPress={() =>
@@ -463,7 +485,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="● Home"
+                  title="Home"
                   variant="secondary"
                   compact
                   onPress={() =>
@@ -471,7 +493,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="↑ Scroll Up"
+                  title="Scroll Up"
                   variant="outline"
                   compact
                   onPress={() =>
@@ -484,7 +506,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="↓ Scroll Down"
+                  title="Scroll Down"
                   variant="outline"
                   compact
                   onPress={() =>
@@ -497,7 +519,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="← Swipe Left"
+                  title="Swipe Left"
                   variant="outline"
                   compact
                   onPress={() =>
@@ -510,7 +532,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="→ Swipe Right"
+                  title="Swipe Right"
                   variant="outline"
                   compact
                   onPress={() =>
@@ -523,7 +545,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="+ Zoom In"
+                  title="Zoom In"
                   variant="outline"
                   compact
                   onPress={() =>
@@ -537,7 +559,7 @@ export function RemoteViewerScreen({
                   }
                 />
                 <AppButton
-                  title="- Zoom Out"
+                  title="Zoom Out"
                   variant="outline"
                   compact
                   onPress={() =>
@@ -561,14 +583,16 @@ export function RemoteViewerScreen({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  heading: { fontSize: 20, fontWeight: '800' },
-  subheading: { fontSize: 16, fontWeight: '800' },
+  heading: { fontSize: 20, fontWeight: '800', letterSpacing: -0.3 },
+  subheading: { fontSize: 16, fontWeight: '700' },
+  metaText: { fontSize: 12, marginTop: 2 },
+  bodyText: { fontSize: 13, lineHeight: 19 },
   ownerHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   divider: { height: 1, marginVertical: 4 },
   viewerBox: {
     width: '100%',
-    height: 460,
+    height: 450,
     backgroundColor: '#020617',
     borderRadius: 16,
     borderWidth: 1,
@@ -598,9 +622,9 @@ const styles = StyleSheet.create({
     top: 12,
     left: 12,
     right: 12,
-    backgroundColor: 'rgba(217, 119, 6, 0.9)',
+    backgroundColor: 'rgba(217, 119, 6, 0.92)',
     padding: 8,
-    borderRadius: 8,
+    borderRadius: 10,
   },
   protectedText: {
     color: '#FFFFFF',
@@ -613,7 +637,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    borderWidth: 3,
+    borderWidth: 2.5,
     backgroundColor: 'rgba(37, 99, 235, 0.25)',
   },
   exitFullBtn: {
@@ -624,4 +648,5 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
   },
+  exitFullText: { fontWeight: '700', fontSize: 13 },
 });

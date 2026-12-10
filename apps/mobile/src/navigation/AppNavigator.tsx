@@ -12,7 +12,16 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { MediaStream } from 'react-native-webrtc';
 import type { CallType, ControlCommand } from '@remote-assist/shared-types';
-import { AppButton, Avatar, SafetyBanner, useTheme } from '../components/UI';
+import {
+  APP_BRAND,
+  AppButton,
+  Avatar,
+  FadeSlideIn,
+  MinimalIcon,
+  SafetyBanner,
+  useTheme,
+  type MinimalIconName,
+} from '../components/UI';
 import {
   AuthScreen,
   OnboardingScreen,
@@ -52,15 +61,19 @@ export type RouteName =
   | 'Diagnostics'
   | 'Settings';
 
-const TAB_ROUTES: Array<{ route: RouteName; label: string; icon: string }> = [
-  { route: 'Home', label: 'Home', icon: '⌂' },
-  { route: 'Pairing', label: 'Pair', icon: '⇄' },
-  { route: 'History', label: 'History', icon: '◷' },
-  { route: 'Settings', label: 'Settings', icon: '⚙' },
+const TAB_ROUTES: Array<{
+  route: RouteName;
+  label: string;
+  icon: MinimalIconName;
+}> = [
+  { route: 'Home', label: 'Home', icon: 'home' },
+  { route: 'Pairing', label: 'Pair', icon: 'pair' },
+  { route: 'History', label: 'History', icon: 'history' },
+  { route: 'Settings', label: 'Settings', icon: 'settings' },
 ];
 
 const ROUTE_TITLES: Partial<Record<RouteName, string>> = {
-  Home: "Dad's Mobile",
+  Home: APP_BRAND.name,
   Pairing: 'Pair & Invitations',
   Discovery: 'Find Users',
   Contacts: 'Trusted Contacts',
@@ -69,7 +82,7 @@ const ROUTE_TITLES: Partial<Record<RouteName, string>> = {
   RemoteViewer: 'Remote Assistance',
   History: 'Activity History',
   Diagnostics: 'Phone Diagnostics',
-  Settings: 'Settings & Help',
+  Settings: 'Settings & Support',
 };
 
 export function AppNavigator({
@@ -121,6 +134,7 @@ export function AppNavigator({
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'recovery'>(
     'login',
   );
+  const [discoverySeed, setDiscoverySeed] = useState('');
   const [lastBackPress, setLastBackPress] = useState(0);
   const activeCall = useAppStore(s => s.activeCall);
   const activeSession = useAppStore(s => s.activeSession);
@@ -158,7 +172,6 @@ export function AppNavigator({
     }
   };
 
-  // Instruction 5: Prevent Android system Back / gesture / Accessibility Back from closing the app unexpectedly
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (goBack()) {
@@ -177,11 +190,11 @@ export function AppNavigator({
         }
         const now = Date.now();
         if (now - lastBackPress < 2000) {
-          return false; // allow exit on explicit double-tap
+          return false;
         }
         setLastBackPress(now);
         ToastAndroid.show(
-          "Press Back again to exit Dad's Mobile",
+          `Press Back again to exit ${APP_BRAND.name}`,
           ToastAndroid.SHORT,
         );
         return true;
@@ -191,6 +204,11 @@ export function AppNavigator({
     return () => sub.remove();
   }, [activeCall, activeSession, goBack, lastBackPress, route]);
 
+  const openDiscoveryWithQuery = (seed = '') => {
+    setDiscoverySeed(seed);
+    navigate('Discovery');
+  };
+
   return (
     <View style={[styles.shell, { backgroundColor: theme.colors.background }]}>
       <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
@@ -199,7 +217,7 @@ export function AppNavigator({
         style={[
           styles.topSafeArea,
           {
-            paddingTop: Math.max(insets.top, 12),
+            paddingTop: Math.max(insets.top, 10),
             backgroundColor: theme.colors.surface,
             borderColor: theme.colors.border,
           },
@@ -221,20 +239,56 @@ export function AppNavigator({
                 accessibilityLabel="Go Back"
                 onPress={() => goBack()}
                 style={styles.backBtn}
+                hitSlop={8}
               >
+                <MinimalIcon
+                  name="back"
+                  color={theme.colors.primary}
+                  size={16}
+                />
                 <Text
                   style={[styles.backText, { color: theme.colors.primary }]}
                 >
-                  ← Back
+                  Back
                 </Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.backPlaceholder} />
             )}
-            <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-              {ROUTE_TITLES[route] ?? route}
-            </Text>
-            <View style={styles.backPlaceholder} />
+
+            <View style={styles.headerCenter}>
+              <Text
+                style={[styles.headerTitle, { color: theme.colors.text }]}
+                numberOfLines={1}
+              >
+                {ROUTE_TITLES[route] ?? route}
+              </Text>
+              {route === 'Home' ? (
+                <Text
+                  style={[styles.headerSub, { color: theme.colors.textMuted }]}
+                >
+                  {APP_BRAND.domain}
+                </Text>
+              ) : null}
+            </View>
+
+            {route === 'Home' ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Find Users"
+                onPress={() => openDiscoveryWithQuery('')}
+                style={styles.headerRightBtn}
+                hitSlop={8}
+              >
+                <MinimalIcon
+                  name="search"
+                  color={theme.colors.primary}
+                  size={18}
+                />
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.backPlaceholder} />
+            )}
           </View>
         )}
       </View>
@@ -242,7 +296,13 @@ export function AppNavigator({
       <View style={styles.content}>
         {route === 'Splash' && <SplashScreen />}
         {route === 'Onboarding' && (
-          <OnboardingScreen onContinue={() => navigate('Disclosures')} />
+          <OnboardingScreen
+            onContinue={() => navigate('Disclosures')}
+            onSkipToSignIn={() => {
+              setAuthMode('login');
+              navigate('Auth');
+            }}
+          />
         )}
         {route === 'Disclosures' && (
           <PrivacyDisclosuresScreen onAccept={() => navigate('Auth')} />
@@ -258,31 +318,54 @@ export function AppNavigator({
           />
         )}
         {route === 'Home' && (
-          <HomeDashboardScreen
-            api={api}
-            onStartCall={actions.startCall}
-            onNavigate={screen => navigate(screen as RouteName)}
-            onRefresh={actions.refreshAll}
-          />
+          <FadeSlideIn key="Home" style={styles.content}>
+            <HomeDashboardScreen
+              api={api}
+              onStartCall={actions.startCall}
+              onNavigate={screen => navigate(screen as RouteName)}
+              onSearchDirectory={q => openDiscoveryWithQuery(q)}
+              onRefresh={actions.refreshAll}
+            />
+          </FadeSlideIn>
         )}
-        {route === 'Discovery' && <UserDiscoveryScreen api={api} />}
+        {route === 'Discovery' && (
+          <FadeSlideIn key="Discovery" style={styles.content}>
+            <UserDiscoveryScreen
+              api={api}
+              initialQuery={discoverySeed}
+              onOpenPairing={() => navigate('Pairing')}
+            />
+          </FadeSlideIn>
+        )}
         {route === 'Pairing' && (
-          <PairingScreen api={api} onRefresh={actions.refreshAll} />
+          <FadeSlideIn key="Pairing" style={styles.content}>
+            <PairingScreen
+              api={api}
+              onRefresh={actions.refreshAll}
+              onOpenDiscovery={() => openDiscoveryWithQuery('')}
+            />
+          </FadeSlideIn>
         )}
         {route === 'Contacts' && (
-          <TrustedContactsAndDevicesScreen
-            api={api}
-            mode="contacts"
-            onRefresh={actions.refreshAll}
-          />
+          <FadeSlideIn key="Contacts" style={styles.content}>
+            <TrustedContactsAndDevicesScreen
+              api={api}
+              mode="contacts"
+              onStartCall={actions.startCall}
+              onOpenPairing={() => navigate('Pairing')}
+              onRefresh={actions.refreshAll}
+            />
+          </FadeSlideIn>
         )}
         {route === 'Devices' && (
-          <TrustedContactsAndDevicesScreen
-            api={api}
-            mode="devices"
-            onRefresh={actions.refreshAll}
-            onDeviceRevoked={actions.onDeviceRevoked}
-          />
+          <FadeSlideIn key="Devices" style={styles.content}>
+            <TrustedContactsAndDevicesScreen
+              api={api}
+              mode="devices"
+              onRefresh={actions.refreshAll}
+              onDeviceRevoked={actions.onDeviceRevoked}
+            />
+          </FadeSlideIn>
         )}
         {route === 'Call' && (
           <CallScreen
@@ -313,19 +396,27 @@ export function AppNavigator({
             onBackToCall={() => navigate('Call')}
           />
         )}
-        {route === 'History' && <HistoryScreen api={api} />}
+        {route === 'History' && (
+          <FadeSlideIn key="History" style={styles.content}>
+            <HistoryScreen api={api} />
+          </FadeSlideIn>
+        )}
         {route === 'Diagnostics' && (
-          <DiagnosticsAndPermissionsScreen
-            onRefreshCapabilities={actions.refreshCapabilities}
-          />
+          <FadeSlideIn key="Diagnostics" style={styles.content}>
+            <DiagnosticsAndPermissionsScreen
+              onRefreshCapabilities={actions.refreshCapabilities}
+            />
+          </FadeSlideIn>
         )}
         {route === 'Settings' && (
-          <SettingsAndHelpScreen
-            api={api}
-            onNavigate={s => navigate(s as RouteName)}
-            onSignedOut={() => navigate('Auth')}
-            onProfileSaved={actions.refreshAll}
-          />
+          <FadeSlideIn key="Settings" style={styles.content}>
+            <SettingsAndHelpScreen
+              api={api}
+              onNavigate={s => navigate(s as RouteName)}
+              onSignedOut={() => navigate('Auth')}
+              onProfileSaved={actions.refreshAll}
+            />
+          </FadeSlideIn>
         )}
       </View>
 
@@ -342,6 +433,9 @@ export function AppNavigator({
         >
           {TAB_ROUTES.map(t => {
             const active = route === t.route;
+            const tint = active
+              ? theme.colors.primary
+              : theme.colors.textSecondary;
             return (
               <TouchableOpacity
                 key={t.route}
@@ -358,33 +452,17 @@ export function AppNavigator({
                 <View
                   style={[
                     styles.tabIndicator,
-                    {
-                      backgroundColor: active
-                        ? theme.colors.primary
-                        : 'transparent',
-                    },
+                    active
+                      ? { backgroundColor: theme.colors.primary }
+                      : styles.tabIndicatorIdle,
                   ]}
                 />
-                <Text
-                  style={[
-                    styles.tabIcon,
-                    {
-                      color: active
-                        ? theme.colors.primary
-                        : theme.colors.textSecondary,
-                    },
-                  ]}
-                >
-                  {t.icon}
-                </Text>
+                <MinimalIcon name={t.icon} color={tint} size={17} />
                 <Text
                   style={[
                     styles.tabLabel,
-                    {
-                      color: active
-                        ? theme.colors.primary
-                        : theme.colors.textSecondary,
-                    },
+                    active ? styles.tabLabelActive : styles.tabLabelIdle,
+                    { color: tint },
                   ]}
                 >
                   {t.label}
@@ -397,7 +475,7 @@ export function AppNavigator({
         <View style={{ height: insets.bottom }} />
       )}
 
-      {/* Global Incoming Remote Assistance Popup Modal (BUG-006) */}
+      {/* Global Incoming Remote Assistance Popup Modal */}
       <Modal
         visible={Boolean(pendingRemoteRequest)}
         transparent
@@ -432,9 +510,9 @@ export function AppNavigator({
                 </View>
               </View>
 
-              <Text style={{ color: theme.colors.text, fontSize: 14 }}>
+              <Text style={[styles.modalCopy, { color: theme.colors.text }]}>
                 Requesting:{' '}
-                <Text style={{ fontWeight: '800' }}>
+                <Text style={styles.boldText}>
                   {pendingRemoteRequest.requestedCapabilities
                     .map(c =>
                       c === 'screen_share'
@@ -452,15 +530,13 @@ export function AppNavigator({
                 ]}
               >
                 <Text
-                  style={{
-                    color: theme.colors.error,
-                    fontWeight: '700',
-                    fontSize: 12,
-                  }}
+                  style={[
+                    styles.modalSafetyText,
+                    { color: theme.colors.error },
+                  ]}
                 >
-                  Safety Check: Only approve if you trust this caller. Never
-                  open banking apps or share OTPs. You can stop sharing at any
-                  time.
+                  Safety Check: Approve only if you trust this caller. Never
+                  open banking apps or share OTPs. You can stop at any time.
                 </Text>
               </View>
 
@@ -494,7 +570,7 @@ export function AppNavigator({
         )}
       </Modal>
 
-      {/* Global Incoming Pairing Invitation Popup Modal (INV-002) */}
+      {/* Global Incoming Pairing Invitation Popup Modal */}
       <Modal
         visible={Boolean(firstInvite)}
         transparent
@@ -530,7 +606,7 @@ export function AppNavigator({
                 </View>
               </View>
 
-              <Text style={{ color: theme.colors.text, fontSize: 14 }}>
+              <Text style={[styles.modalCopy, { color: theme.colors.text }]}>
                 Accepting adds {firstInvite.issuerDisplayName} as a trusted
                 contact so you can call each other. Screen sharing and remote
                 control still require separate consent every time.
@@ -570,38 +646,54 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 11,
   },
-  backBtn: { minWidth: 68, paddingVertical: 4 },
-  backPlaceholder: { minWidth: 68 },
-  backText: { fontSize: 15, fontWeight: '700' },
-  headerTitle: { fontSize: 17, fontWeight: '800' },
+  backBtn: {
+    minWidth: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 4,
+  },
+  backPlaceholder: { minWidth: 72 },
+  headerRightBtn: {
+    minWidth: 72,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  headerCenter: { alignItems: 'center', flex: 1 },
+  backText: { fontSize: 15, fontWeight: '600' },
+  headerTitle: { fontSize: 17, fontWeight: '700', letterSpacing: -0.2 },
+  headerSub: { fontSize: 11, fontWeight: '500', marginTop: 1 },
   content: { flex: 1 },
   bottomBar: {
     flexDirection: 'row',
     justifyContent: 'space-around',
     paddingTop: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     borderTopWidth: 1,
-    gap: 6,
+    gap: 8,
   },
   tabItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 4,
-    paddingBottom: 8,
+    paddingTop: 5,
+    paddingBottom: 7,
     borderRadius: 14,
-    gap: 2,
+    gap: 4,
   },
   tabIndicator: {
-    width: 28,
+    width: 24,
     height: 3,
     borderRadius: 999,
-    marginBottom: 2,
+    marginBottom: 1,
   },
-  tabIcon: { fontSize: 16, fontWeight: '800' },
-  tabLabel: { fontSize: 12, fontWeight: '800' },
+  tabIndicatorIdle: { backgroundColor: 'transparent' },
+  tabLabel: { fontSize: 11 },
+  tabLabelActive: { fontWeight: '700' },
+  tabLabelIdle: { fontWeight: '500' },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(2, 6, 23, 0.72)',
@@ -610,7 +702,7 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     borderRadius: 20,
-    borderWidth: 2,
+    borderWidth: 1.5,
     padding: 20,
     gap: 14,
   },
@@ -623,10 +715,13 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
   },
+  modalCopy: { fontSize: 14, lineHeight: 20 },
+  boldText: { fontWeight: '700' },
   modalSafetyBox: {
     padding: 12,
     borderRadius: 12,
   },
+  modalSafetyText: { fontWeight: '600', fontSize: 12, lineHeight: 17 },
   modalActions: {
     gap: 10,
   },

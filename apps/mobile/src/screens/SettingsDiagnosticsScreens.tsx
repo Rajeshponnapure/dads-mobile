@@ -1,15 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Linking,
+  Share,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import auth from '@react-native-firebase/auth';
 import type {
   CallRecord,
   RemoteSessionRecord,
 } from '@remote-assist/shared-types';
 import {
+  APP_BRAND,
   AppButton,
   Card,
+  FormField,
   formatReadableDate,
   ScreenContainer,
+  SearchBar,
   StatusBadge,
   useTheme,
 } from '../components/UI';
@@ -36,6 +47,10 @@ export function HistoryScreen({ api }: { api: ApiClient }) {
   const [peerNames, setPeerNames] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterTab, setFilterTab] = useState<'ALL' | 'CALLS' | 'SESSIONS'>(
+    'ALL',
+  );
 
   const load = async () => {
     setRefreshing(true);
@@ -62,111 +77,190 @@ export function HistoryScreen({ api }: { api: ApiClient }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
+  const q = searchQuery.trim().toLowerCase();
+  const filteredCalls = calls.filter(c => {
+    if (!q) return true;
+    const isOutgoing = me ? c.callerId === me.userId : true;
+    const peerId = isOutgoing ? c.calleeId : c.callerId;
+    const peerLabel = (peerNames[peerId] ?? 'Trusted Contact').toLowerCase();
+    const typeLabel = (c.callType ?? 'audio').toLowerCase();
+    return (
+      peerLabel.includes(q) ||
+      typeLabel.includes(q) ||
+      c.state.toLowerCase().includes(q)
+    );
+  });
+
+  const filteredSessions = sessions.filter(s => {
+    if (!q) return true;
+    const isHelper = me ? s.requesterId === me.userId : true;
+    const peerId = isHelper ? s.targetUserId : s.requesterId;
+    const peerLabel = (peerNames[peerId] ?? 'Trusted Contact').toLowerCase();
+    return (
+      peerLabel.includes(q) ||
+      s.status.toLowerCase().includes(q) ||
+      s.approvedCapabilities.join(' ').toLowerCase().includes(q)
+    );
+  });
+
   return (
     <ScreenContainer refreshing={refreshing} onRefresh={load}>
+      <Card>
+        <SearchBar
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search history by name, type, or status"
+        />
+        <View style={styles.permRow}>
+          {(
+            [
+              { key: 'ALL', label: 'All Activity' },
+              { key: 'CALLS', label: `Calls (${calls.length})` },
+              { key: 'SESSIONS', label: `Remote Assist (${sessions.length})` },
+            ] as const
+          ).map(tab => (
+            <AppButton
+              key={tab.key}
+              title={tab.label}
+              variant={filterTab === tab.key ? 'tonal' : 'outline'}
+              compact
+              onPress={() => setFilterTab(tab.key)}
+            />
+          ))}
+        </View>
+      </Card>
+
       {errorMsg && (
         <Card>
           <Text style={[styles.heading, { color: theme.colors.error }]}>
             Could Not Load History
           </Text>
-          <Text style={{ color: theme.colors.textSecondary }}>{errorMsg}</Text>
+          <Text
+            style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+          >
+            {errorMsg}
+          </Text>
           <AppButton title="Retry" variant="outline" compact onPress={load} />
         </Card>
       )}
 
-      <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>
-          Recent Calls
-        </Text>
-        {calls.length === 0 ? (
-          <Text style={{ color: theme.colors.textSecondary }}>
-            {refreshing ? 'Loading calls...' : 'No calls recorded yet.'}
+      {(filterTab === 'ALL' || filterTab === 'CALLS') && (
+        <Card>
+          <Text style={[styles.heading, { color: theme.colors.text }]}>
+            Recent Calls
           </Text>
-        ) : (
-          calls.map(c => {
-            const isOutgoing = me ? c.callerId === me.userId : true;
-            const peerId = isOutgoing ? c.calleeId : c.callerId;
-            const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
-            const typeLabel =
-              c.callType === 'video'
-                ? 'Video Call'
-                : c.callType === 'remote_assist'
-                  ? 'Remote Assistance'
-                  : 'Voice Call';
-            return (
-              <View
-                key={c.callId}
-                style={[styles.row, { borderColor: theme.colors.border }]}
-              >
-                <View style={styles.rowBetween}>
-                  <Text
-                    style={[styles.deviceTitle, { color: theme.colors.text }]}
-                  >
-                    {isOutgoing ? '↗' : '↙'} {peerLabel} • {typeLabel}
-                  </Text>
-                  <StatusBadge
-                    label={c.state}
-                    tone={
-                      c.state === 'ENDED' || c.state === 'CONNECTED'
-                        ? 'success'
-                        : 'warning'
-                    }
-                  />
-                </View>
-                <Text
-                  style={{ color: theme.colors.textSecondary, fontSize: 12 }}
+          {filteredCalls.length === 0 ? (
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
+              {refreshing
+                ? 'Loading calls...'
+                : q
+                  ? 'No calls match your search.'
+                  : 'No calls recorded yet.'}
+            </Text>
+          ) : (
+            filteredCalls.map(c => {
+              const isOutgoing = me ? c.callerId === me.userId : true;
+              const peerId = isOutgoing ? c.calleeId : c.callerId;
+              const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
+              const typeLabel =
+                c.callType === 'video'
+                  ? 'Video Call'
+                  : c.callType === 'remote_assist'
+                    ? 'Remote Assistance'
+                    : 'Voice Call';
+              return (
+                <View
+                  key={c.callId}
+                  style={[styles.row, { borderColor: theme.colors.border }]}
                 >
-                  {formatReadableDate(c.createdAt)}
-                  {c.terminationReason ? ` • ${c.terminationReason}` : ''}
-                </Text>
-              </View>
-            );
-          })
-        )}
-      </Card>
+                  <View style={styles.rowBetween}>
+                    <Text
+                      style={[styles.deviceTitle, { color: theme.colors.text }]}
+                    >
+                      {isOutgoing ? 'Outgoing' : 'Incoming'} · {peerLabel}
+                    </Text>
+                    <StatusBadge
+                      label={c.state}
+                      tone={
+                        c.state === 'ENDED' || c.state === 'CONNECTED'
+                          ? 'success'
+                          : 'warning'
+                      }
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.metaText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    {typeLabel} · {formatReadableDate(c.createdAt)}
+                    {c.terminationReason ? ` · ${c.terminationReason}` : ''}
+                  </Text>
+                </View>
+              );
+            })
+          )}
+        </Card>
+      )}
 
-      <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>
-          Remote Assistance Sessions
-        </Text>
-        {sessions.length === 0 ? (
-          <Text style={{ color: theme.colors.textSecondary }}>
-            {refreshing
-              ? 'Loading sessions...'
-              : 'No remote sessions recorded yet.'}
+      {(filterTab === 'ALL' || filterTab === 'SESSIONS') && (
+        <Card>
+          <Text style={[styles.heading, { color: theme.colors.text }]}>
+            Remote Assistance Sessions
           </Text>
-        ) : (
-          sessions.map(s => {
-            const isHelper = me ? s.requesterId === me.userId : true;
-            const peerId = isHelper ? s.targetUserId : s.requesterId;
-            const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
-            return (
-              <View
-                key={s.sessionId}
-                style={[styles.row, { borderColor: theme.colors.border }]}
-              >
-                <View style={styles.rowBetween}>
-                  <Text
-                    style={[styles.deviceTitle, { color: theme.colors.text }]}
-                  >
-                    {isHelper ? 'Helped' : 'Assisted by'} {peerLabel}
-                  </Text>
-                  <StatusBadge
-                    label={s.status}
-                    tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}
-                  />
-                </View>
-                <Text
-                  style={{ color: theme.colors.textSecondary, fontSize: 13 }}
+          {filteredSessions.length === 0 ? (
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
+              {refreshing
+                ? 'Loading sessions...'
+                : q
+                  ? 'No remote sessions match your search.'
+                  : 'No remote sessions recorded yet.'}
+            </Text>
+          ) : (
+            filteredSessions.map(s => {
+              const isHelper = me ? s.requesterId === me.userId : true;
+              const peerId = isHelper ? s.targetUserId : s.requesterId;
+              const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
+              const capLabels = s.approvedCapabilities
+                .map(cap =>
+                  cap === 'screen_share' ? 'Screen View' : 'Touch Control',
+                )
+                .join(' + ');
+              return (
+                <View
+                  key={s.sessionId}
+                  style={[styles.row, { borderColor: theme.colors.border }]}
                 >
-                  {formatReadableDate(s.startedAt)} • Capabilities:{' '}
-                  {s.approvedCapabilities.join(', ')}
-                </Text>
-              </View>
-            );
-          })
-        )}
-      </Card>
+                  <View style={styles.rowBetween}>
+                    <Text
+                      style={[styles.deviceTitle, { color: theme.colors.text }]}
+                    >
+                      {isHelper ? 'Helped' : 'Assisted by'} {peerLabel}
+                    </Text>
+                    <StatusBadge
+                      label={s.status}
+                      tone={s.status === 'ACTIVE' ? 'success' : 'neutral'}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.metaText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    {formatReadableDate(s.startedAt)} · {capLabels}
+                  </Text>
+                </View>
+              );
+            })
+          )}
+        </Card>
+      )}
     </ScreenContainer>
   );
 }
@@ -236,14 +330,18 @@ export function DiagnosticsAndPermissionsScreen({
         {cap ? (
           <>
             <Text style={[styles.deviceTitle, { color: theme.colors.text }]}>
-              {cap.manufacturer} {cap.model} • Android {cap.androidVersion} (API{' '}
+              {cap.manufacturer} {cap.model} · Android {cap.androidVersion} (API{' '}
               {cap.apiLevel})
             </Text>
-            <Text style={{ color: theme.colors.textSecondary }}>
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
               Screen: {cap.screenWidthPx}×{cap.screenHeightPx} ({cap.densityDpi}{' '}
-              dpi) • RAM: {cap.totalMemoryMb} MB
+              dpi) · RAM: {cap.totalMemoryMb} MB
             </Text>
-            <Text style={{ color: theme.colors.textSecondary }}>
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
               Video Encoders:{' '}
               {cap.supportedVideoCodecs.join(', ') || 'Software fallback'}
             </Text>
@@ -271,13 +369,15 @@ export function DiagnosticsAndPermissionsScreen({
               label={
                 cap.batteryOptimizationIgnored
                   ? 'Background Reliability: Battery Unrestricted'
-                  : 'Background Advisory: Battery optimization enabled (optional for killed-app ringing)'
+                  : 'Background Advisory: Battery optimization enabled'
               }
               tone={cap.batteryOptimizationIgnored ? 'success' : 'neutral'}
             />
           </>
         ) : (
-          <Text style={{ color: theme.colors.textSecondary }}>
+          <Text
+            style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+          >
             Collecting device capabilities...
           </Text>
         )}
@@ -375,7 +475,7 @@ export function DiagnosticsAndPermissionsScreen({
           }
         />
         <AppButton
-          title="7. Accessibility Settings (Required only for Remote Control)"
+          title="7. Accessibility Settings (Required for Remote Control)"
           variant="outline"
           onPress={() => DeviceCapabilitiesBridge.openAccessibilitySettings()}
         />
@@ -427,12 +527,28 @@ export function SettingsAndHelpScreen({
   }, [user]);
 
   const handleSaveProfile = async () => {
-    setSaving(true);
     setStatusMsg(null);
+    const cleanName = displayName.trim();
+    const cleanHandle = publicHandle.trim().toLowerCase();
+    if (cleanName.length < 2 || cleanName.length > 60) {
+      setStatusMsg({
+        text: 'Display Name must be between 2 and 60 characters.',
+        ok: false,
+      });
+      return;
+    }
+    if (!/^[a-z0-9_]{3,32}$/.test(cleanHandle)) {
+      setStatusMsg({
+        text: 'Username must be 3–32 characters using lowercase letters, numbers, or underscores.',
+        ok: false,
+      });
+      return;
+    }
+    setSaving(true);
     try {
       await api.updateProfile({
-        displayName: displayName.trim(),
-        publicHandle: publicHandle.trim().toLowerCase(),
+        displayName: cleanName,
+        publicHandle: cleanHandle,
         discoverable,
       });
       await onProfileSaved();
@@ -538,45 +654,59 @@ export function SettingsAndHelpScreen({
     );
   };
 
+  const handleContactSupport = () => {
+    const subject = encodeURIComponent(
+      `${APP_BRAND.name} Support (@${user?.publicHandle ?? 'user'})`,
+    );
+    const body = encodeURIComponent(
+      `Account Handle: @${user?.publicHandle ?? 'unknown'}\nService Domain: ${APP_BRAND.domain}\n\nHow can we help?\n`,
+    );
+    Linking.openURL(
+      `mailto:${APP_BRAND.supportEmail}?subject=${subject}&body=${body}`,
+    ).catch(() => {
+      Alert.alert(
+        'Contact Support',
+        `Email us at ${APP_BRAND.supportEmail} for assistance with ${APP_BRAND.name} (${APP_BRAND.domain}).`,
+      );
+    });
+  };
+
   return (
-    <ScreenContainer>
+    <ScreenContainer keyboardAvoiding>
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>
           Your Profile
         </Text>
-        <TextInput
+        <FormField
+          label="Full Name"
           placeholder="Display Name (e.g. Dad)"
-          placeholderTextColor={theme.colors.textSecondary}
+          autoCapitalize="words"
+          maxLength={60}
           value={displayName}
           onChangeText={setDisplayName}
-          style={[
-            styles.input,
-            {
-              color: theme.colors.text,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.background,
-            },
-          ]}
         />
-        <TextInput
-          placeholder="Handle (lowercase letters, numbers, _)"
-          placeholderTextColor={theme.colors.textSecondary}
+        <FormField
+          label="Username"
+          prefix="@"
+          placeholder="lowercase letters, numbers, _"
           autoCapitalize="none"
+          maxLength={32}
           value={publicHandle}
-          onChangeText={setPublicHandle}
-          style={[
-            styles.input,
-            {
-              color: theme.colors.text,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.background,
-            },
-          ]}
+          onChangeText={t =>
+            setPublicHandle(t.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+          }
         />
         <View style={styles.switchRow}>
-          <Text style={{ color: theme.colors.text }}>
-            Allow Search Discovery
-          </Text>
+          <View style={styles.flex}>
+            <Text style={[styles.switchTitle, { color: theme.colors.text }]}>
+              Allow Search Discovery
+            </Text>
+            <Text
+              style={[styles.metaText, { color: theme.colors.textSecondary }]}
+            >
+              Let family search for your @username
+            </Text>
+          </View>
           <Switch value={discoverable} onValueChange={setDiscoverable} />
         </View>
         <AppButton
@@ -600,7 +730,9 @@ export function SettingsAndHelpScreen({
           Appearance & Management
         </Text>
         <View style={styles.switchRow}>
-          <Text style={{ color: theme.colors.text }}>Dark Theme</Text>
+          <Text style={[styles.switchTitle, { color: theme.colors.text }]}>
+            Dark Theme
+          </Text>
           <Switch value={isDark} onValueChange={toggleTheme} />
         </View>
         <AppButton
@@ -622,20 +754,43 @@ export function SettingsAndHelpScreen({
 
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>
-          Help & Troubleshooting
+          {APP_BRAND.name} · Guide & Contact
+        </Text>
+        <Text style={[styles.metaText, { color: theme.colors.textSecondary }]}>
+          Domain: {APP_BRAND.domain} · Version {APP_BRAND.version}
         </Text>
         <Text style={[styles.helpText, { color: theme.colors.textSecondary }]}>
           • Calls delayed on Xiaomi/Redmi? Open Diagnostics → Battery
-          Optimization and choose "No restrictions".{'\n'}• Black screen on
-          banking apps? Android's FLAG_SECURE blocks capture on sensitive apps.
-          {'\n'}• Remote gestures not tapping? Make sure Screen Sharing is
-          active AND Dad's Mobile Accessibility is enabled in Settings.
+          Optimization → No restrictions.{'\n'}• Black screen on banking apps?
+          Android blocks capture on protected screens automatically.{'\n'}•
+          Remote gestures inactive? Ensure Screen Sharing is ON and{' '}
+          {APP_BRAND.name} Accessibility is enabled in Android Settings.
         </Text>
+        <View style={styles.permRow}>
+          <AppButton
+            title="Contact Support"
+            variant="tonal"
+            compact
+            flex
+            onPress={handleContactSupport}
+          />
+          <AppButton
+            title="Share App Details"
+            variant="outline"
+            compact
+            flex
+            onPress={() =>
+              Share.share({
+                message: `Install ${APP_BRAND.name} (${APP_BRAND.domain}) and add me with username @${user?.publicHandle ?? ''}`,
+              }).catch(() => undefined)
+            }
+          />
+        </View>
       </Card>
 
       <Card>
         <Text style={[styles.heading, { color: theme.colors.error }]}>
-          Account
+          Account Security
         </Text>
         <AppButton
           title="Sign Out"
@@ -655,20 +810,13 @@ export function SettingsAndHelpScreen({
         />
         {needsReauth && (
           <View style={styles.reauthBox}>
-            <TextInput
-              placeholder="Confirm your password to delete"
-              placeholderTextColor={theme.colors.textSecondary}
+            <FormField
+              label="Confirm Password"
+              placeholder="Enter password to permanently delete"
               secureTextEntry
+              showPasswordToggle
               value={reauthPassword}
               onChangeText={setReauthPassword}
-              style={[
-                styles.input,
-                {
-                  color: theme.colors.text,
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.background,
-                },
-              ]}
             />
             <AppButton
               title="Verify & Permanently Delete"
@@ -679,7 +827,9 @@ export function SettingsAndHelpScreen({
           </View>
         )}
         {deleteError && (
-          <Text style={{ color: theme.colors.error }}>{deleteError}</Text>
+          <Text style={[styles.bodyText, { color: theme.colors.error }]}>
+            {deleteError}
+          </Text>
         )}
       </Card>
     </ScreenContainer>
@@ -687,27 +837,26 @@ export function SettingsAndHelpScreen({
 }
 
 const styles = StyleSheet.create({
-  heading: { fontSize: 19, fontWeight: '800' },
+  flex: { flex: 1 },
+  heading: { fontSize: 19, fontWeight: '800', letterSpacing: -0.3 },
   deviceTitle: { fontSize: 15, fontWeight: '700' },
+  metaText: { fontSize: 12 },
+  bodyText: { fontSize: 13, lineHeight: 19 },
+  switchTitle: { fontSize: 15, fontWeight: '600' },
   row: { paddingVertical: 10, borderBottomWidth: 1, gap: 6 },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   switchRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
   },
-  permRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  reauthBox: { gap: 8, marginTop: 4 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-  },
+  permRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  reauthBox: { gap: 10, marginTop: 4 },
   helpText: { fontSize: 13, lineHeight: 20 },
 });

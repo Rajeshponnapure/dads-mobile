@@ -4,7 +4,6 @@ import {
   Share,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -14,16 +13,21 @@ import type {
   PublicUserSummary,
 } from '@remote-assist/shared-types';
 import {
+  APP_BRAND,
   AppButton,
   Avatar,
   Card,
+  FormField,
   formatReadableDate,
   ScreenContainer,
+  SearchBar,
+  SectionHeader,
   StatusBadge,
   useTheme,
 } from '../components/UI';
 import { useAppStore } from '../state/useAppStore';
 import { requestEssentialCallPermissions } from '../services/RuntimePermissions';
+import { getOrCreateDeviceId } from '../services/SecureStorage';
 import { DeviceCapabilitiesBridge } from '../native/NativeModules';
 import type { ApiClient } from '../services/ApiClient';
 
@@ -31,11 +35,13 @@ export function HomeDashboardScreen({
   api,
   onStartCall,
   onNavigate,
+  onSearchDirectory,
   onRefresh,
 }: {
   api: ApiClient;
   onStartCall: (peerId: string, peerName: string, callType: CallType) => void;
   onNavigate: (screen: string) => void;
+  onSearchDirectory: (query: string) => void;
   onRefresh: () => Promise<void>;
 }) {
   const theme = useTheme();
@@ -46,8 +52,11 @@ export function HomeDashboardScreen({
   const relationships = useAppStore(s => s.relationships);
   const devices = useAppStore(s => s.devices);
   const incomingInvitations = useAppStore(s => s.incomingInvitations);
+
   const [refreshing, setRefreshing] = useState(false);
   const [recentCalls, setRecentCalls] = useState<CallRecord[]>([]);
+  const [peerNames, setPeerNames] = useState<Record<string, string>>({});
+  const [contactSearch, setContactSearch] = useState('');
 
   const badgeLabel =
     connectionPhase === 'CONNECTED' && user
@@ -58,7 +67,7 @@ export function HomeDashboardScreen({
           ? 'Reconnecting'
           : connectionPhase === 'OFFLINE' || connectionPhase === 'ERROR'
             ? 'Offline'
-            : 'Connecting';
+            : 'Syncing';
   const badgeTone =
     connectionPhase === 'CONNECTED' && user
       ? 'success'
@@ -70,7 +79,10 @@ export function HomeDashboardScreen({
     if (!user) return;
     api
       .getCallHistory()
-      .then(res => setRecentCalls(res.calls.slice(0, 3)))
+      .then(res => {
+        setRecentCalls(res.calls.slice(0, 3));
+        setPeerNames(res.peerNames ?? {});
+      })
       .catch(() => undefined);
   }, [api, user]);
 
@@ -80,35 +92,50 @@ export function HomeDashboardScreen({
       await onRefresh();
       const res = await api
         .getCallHistory()
-        .catch(() => ({ calls: [] as CallRecord[] }));
+        .catch(() => ({ calls: [] as CallRecord[], peerNames: {} }));
       setRecentCalls(res.calls.slice(0, 3));
+      setPeerNames(res.peerNames ?? {});
     } finally {
       setRefreshing(false);
     }
   };
 
+  const normalizedFilter = contactSearch
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+  const filteredContacts = normalizedFilter
+    ? relationships.filter(
+        r =>
+          r.peer.displayName.toLowerCase().includes(normalizedFilter) ||
+          r.peer.publicHandle.toLowerCase().includes(normalizedFilter),
+      )
+    : relationships;
+
   const activeDevices = devices.filter(d => d.revokedAt === null);
 
   return (
     <ScreenContainer refreshing={refreshing} onRefresh={handleRefresh}>
-      {/* User Profile Container */}
+      {/* Profile & Live Status */}
       <Card>
         <View style={styles.profileRow}>
-          <Avatar name={user?.displayName ?? 'U'} size={52} />
+          <Avatar name={user?.displayName ?? 'DM'} size={50} />
           <View style={styles.flex}>
             <Text style={[styles.heading, { color: theme.colors.text }]}>
               {user
                 ? user.displayName
                 : connectionPhase === 'ERROR' || connectionPhase === 'OFFLINE'
                   ? 'Connection Issue'
-                  : 'Initializing Profile...'}
+                  : 'Loading Profile...'}
             </Text>
-            <Text style={{ color: theme.colors.textSecondary }}>
+            <Text
+              style={[styles.metaText, { color: theme.colors.textSecondary }]}
+            >
               {user
-                ? `@${user.publicHandle} • ID: ${user.userId.slice(0, 8)}`
+                ? `@${user.publicHandle} · ${APP_BRAND.name}`
                 : connectionPhase === 'ERROR' || connectionPhase === 'OFFLINE'
                   ? 'Tap Retry below to sync your account'
-                  : 'Syncing profile with server...'}
+                  : 'Syncing profile...'}
             </Text>
           </View>
           <StatusBadge label={badgeLabel} tone={badgeTone} />
@@ -123,9 +150,9 @@ export function HomeDashboardScreen({
               { backgroundColor: theme.colors.errorSoft },
             ]}
           >
-            <Text style={{ color: theme.colors.error, fontWeight: '700' }}>
+            <Text style={[styles.errorText, { color: theme.colors.error }]}>
               {initError ??
-                'Connection to server interrupted. Pull down or tap Retry.'}
+                'Connection interrupted. Pull down or tap Retry to reconnect.'}
             </Text>
             <View style={styles.rowWrap}>
               <AppButton
@@ -172,7 +199,7 @@ export function HomeDashboardScreen({
               }
             />
             <StatusBadge
-              label={`Gestures: ${capabilities.remoteInteraction.status}`}
+              label={`Touch: ${capabilities.remoteInteraction.status}`}
               tone={
                 capabilities.remoteInteraction.status === 'SUPPORTED'
                   ? 'success'
@@ -183,7 +210,7 @@ export function HomeDashboardScreen({
         )}
       </Card>
 
-      {/* Quick Native Permission Prompt Banner when critical permissions are missing (BUG-007) */}
+      {/* Permission Setup Prompt when Mic or Notifications are missing */}
       {capabilities &&
         (!capabilities.micPermissionGranted ||
           !capabilities.notificationPermissionGranted) && (
@@ -191,11 +218,13 @@ export function HomeDashboardScreen({
             style={{ ...styles.alertCard, borderColor: theme.colors.warning }}
           >
             <Text style={[styles.subheading, { color: theme.colors.warning }]}>
-              Allow Call & Notification Permissions
+              Enable Call & Alert Permissions
             </Text>
-            <Text style={{ color: theme.colors.textSecondary }}>
-              Grant Microphone and Notification permissions using Android's
-              native system dialog so incoming calls ring and work immediately.
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
+              Grant Microphone and Notification permissions so incoming calls
+              ring and connect right away.
             </Text>
             <AppButton
               title="Allow Permissions Now"
@@ -224,34 +253,43 @@ export function HomeDashboardScreen({
           </Card>
         )}
 
-      {/* Pending Invitations Alert */}
+      {/* Pending Invitations Banner */}
       {incomingInvitations.length > 0 && (
         <Card
-          style={{ ...styles.alertCard, borderColor: theme.colors.warning }}
+          style={{ ...styles.alertCard, borderColor: theme.colors.primary }}
         >
-          <Text style={[styles.subheading, { color: theme.colors.warning }]}>
+          <Text style={[styles.subheading, { color: theme.colors.primary }]}>
             {incomingInvitations.length} Pending Pairing Invitation(s)
           </Text>
           <AppButton
             title="Review Invitations"
-            variant="secondary"
+            variant="tonal"
             onPress={() => onNavigate('Pairing')}
           />
         </Card>
       )}
 
-      {/* Contacts & Quick Connection Container */}
+      {/* Trusted Contacts + Instant Search */}
       <Card>
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.subheading, { color: theme.colors.text }]}>
-            Trusted Contacts
-          </Text>
-          <TouchableOpacity onPress={() => onNavigate('Pairing')}>
-            <Text style={[styles.linkText, { color: theme.colors.primary }]}>
-              + Add Contact
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <SectionHeader
+          title="Trusted Contacts"
+          actionLabel="+ Pair"
+          onAction={() => onNavigate('Pairing')}
+        />
+
+        <SearchBar
+          value={contactSearch}
+          onChangeText={setContactSearch}
+          placeholder="Search contacts or find new users..."
+          onSubmit={() => {
+            if (
+              filteredContacts.length === 0 &&
+              contactSearch.trim().length >= 2
+            ) {
+              onSearchDirectory(contactSearch.trim());
+            }
+          }}
+        />
 
         {relationships.length === 0 ? (
           <View style={styles.emptyBox}>
@@ -261,29 +299,55 @@ export function HomeDashboardScreen({
             <Text
               style={[styles.emptyDesc, { color: theme.colors.textSecondary }]}
             >
-              Tap Pair Phones below to link your phone and your father's phone
-              with an 8-character code.
+              Pair this phone with your father's phone using an 8-character code
+              or search by username.
+            </Text>
+            <View style={styles.rowWrap}>
+              <AppButton
+                title="Pair with Code"
+                compact
+                onPress={() => onNavigate('Pairing')}
+              />
+              <AppButton
+                title="Find Users"
+                variant="outline"
+                compact
+                onPress={() => onSearchDirectory(contactSearch.trim())}
+              />
+            </View>
+          </View>
+        ) : filteredContacts.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
+              No matching trusted contact
             </Text>
             <AppButton
-              title="Pair Phones"
-              onPress={() => onNavigate('Pairing')}
+              title={`Search "${contactSearch.trim()}" in Directory`}
+              variant="tonal"
+              compact
+              onPress={() => onSearchDirectory(contactSearch.trim())}
             />
           </View>
         ) : (
-          relationships.map(rel => (
+          filteredContacts.map(rel => (
             <View
               key={rel.relationshipId}
               style={[styles.contactCard, { borderColor: theme.colors.border }]}
             >
               <View style={styles.contactTop}>
-                <Avatar name={rel.peer.displayName} size={44} />
+                <Avatar name={rel.peer.displayName} size={42} />
                 <View style={styles.flex}>
                   <Text
                     style={[styles.contactName, { color: theme.colors.text }]}
                   >
                     {rel.peer.displayName}
                   </Text>
-                  <Text style={{ color: theme.colors.textSecondary }}>
+                  <Text
+                    style={[
+                      styles.metaText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
                     @{rel.peer.publicHandle}
                   </Text>
                 </View>
@@ -292,26 +356,29 @@ export function HomeDashboardScreen({
                   tone={rel.online ? 'success' : 'neutral'}
                 />
               </View>
-              <View style={styles.rowWrap}>
+              <View style={styles.actionRow}>
                 <AppButton
-                  title="Audio Call"
+                  title="Audio"
                   compact
+                  flex
                   onPress={() =>
                     onStartCall(rel.peer.userId, rel.peer.displayName, 'audio')
                   }
                 />
                 <AppButton
-                  title="Video Call"
+                  title="Video"
                   variant="secondary"
                   compact
+                  flex
                   onPress={() =>
                     onStartCall(rel.peer.userId, rel.peer.displayName, 'video')
                   }
                 />
                 <AppButton
-                  title="Remote Assist"
-                  variant="outline"
+                  title="Assist"
+                  variant="tonal"
                   compact
+                  flex
                   onPress={() =>
                     onStartCall(
                       rel.peer.userId,
@@ -326,57 +393,75 @@ export function HomeDashboardScreen({
         )}
       </Card>
 
-      {/* Recent Calls Container */}
+      {/* Recent Activity */}
       <Card>
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.subheading, { color: theme.colors.text }]}>
-            Recent Calls
-          </Text>
-          <TouchableOpacity onPress={() => onNavigate('History')}>
-            <Text style={[styles.linkText, { color: theme.colors.primary }]}>
-              View All
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <SectionHeader
+          title="Recent Activity"
+          actionLabel="View All"
+          onAction={() => onNavigate('History')}
+        />
         {recentCalls.length === 0 ? (
-          <Text style={{ color: theme.colors.textSecondary }}>
+          <Text
+            style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+          >
             No recent calls yet.
           </Text>
         ) : (
-          recentCalls.map(c => (
-            <View
-              key={c.callId}
-              style={[styles.recentRow, { borderColor: theme.colors.border }]}
-            >
-              <Text style={[styles.recentTitle, { color: theme.colors.text }]}>
-                {(c.callType ?? 'audio').toUpperCase()} • {c.state}
-              </Text>
-              <Text style={{ color: theme.colors.textSecondary }}>
-                {formatReadableDate(c.createdAt)}
-              </Text>
-            </View>
-          ))
+          recentCalls.map(c => {
+            const peerId =
+              user && c.callerId === user.userId ? c.calleeId : c.callerId;
+            const peerLabel = peerNames[peerId] ?? 'Trusted Contact';
+            const typeLabel =
+              c.callType === 'video'
+                ? 'Video'
+                : c.callType === 'remote_assist'
+                  ? 'Remote Assist'
+                  : 'Voice';
+            return (
+              <View
+                key={c.callId}
+                style={[styles.recentRow, { borderColor: theme.colors.border }]}
+              >
+                <View style={styles.flex}>
+                  <Text
+                    style={[styles.recentTitle, { color: theme.colors.text }]}
+                  >
+                    {peerLabel} · {typeLabel}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.metaText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    {c.state} · {formatReadableDate(c.createdAt)}
+                  </Text>
+                </View>
+              </View>
+            );
+          })
         )}
       </Card>
 
-      {/* Connected Devices & Quick Actions Container */}
+      {/* Quick Actions & Connected Devices */}
       <Card>
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.subheading, { color: theme.colors.text }]}>
-            Your Devices ({activeDevices.length} Active)
-          </Text>
-          <TouchableOpacity onPress={() => onNavigate('Devices')}>
-            <Text style={[styles.linkText, { color: theme.colors.primary }]}>
-              Manage
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <SectionHeader
+          title={`Devices & Tools (${activeDevices.length} Active)`}
+          actionLabel="Devices"
+          onAction={() => onNavigate('Devices')}
+        />
         <View style={styles.rowWrap}>
           <AppButton
             title="Find Users"
             variant="outline"
             compact
-            onPress={() => onNavigate('Discovery')}
+            onPress={() => onSearchDirectory('')}
+          />
+          <AppButton
+            title={`Contacts (${relationships.length})`}
+            variant="outline"
+            compact
+            onPress={() => onNavigate('Contacts')}
           />
           <AppButton
             title="Diagnostics"
@@ -384,22 +469,24 @@ export function HomeDashboardScreen({
             compact
             onPress={() => onNavigate('Diagnostics')}
           />
-          <AppButton
-            title="Contacts"
-            variant="outline"
-            compact
-            onPress={() => onNavigate('Contacts')}
-          />
         </View>
       </Card>
     </ScreenContainer>
   );
 }
 
-export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
+export function UserDiscoveryScreen({
+  api,
+  initialQuery = '',
+  onOpenPairing,
+}: {
+  api: ApiClient;
+  initialQuery?: string;
+  onOpenPairing?: () => void;
+}) {
   const theme = useTheme();
   const deviceId = useAppStore(s => s.deviceId);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<PublicUserSummary[]>([]);
   const [statusMsg, setStatusMsg] = useState<{
     text: string;
@@ -409,15 +496,24 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
 
-  const handleSearch = async () => {
+  const runSearch = async (rawQuery: string) => {
+    const cleaned = rawQuery.trim().replace(/^@+/, '');
     setStatusMsg(null);
+    if (cleaned.length < 2) {
+      setResults([]);
+      setStatusMsg({
+        text: 'Enter at least 2 characters of a name or @username to search.',
+        ok: false,
+      });
+      return;
+    }
     setLoading(true);
     try {
-      const res = await api.searchUsers(query.trim().replace(/^@+/, ''));
+      const res = await api.searchUsers(cleaned);
       setResults(res.users);
       if (res.users.length === 0) {
         setStatusMsg({
-          text: 'No discoverable user found. Ask them to turn on Allow Search Discovery in Settings, or use a Pairing Code.',
+          text: 'No discoverable user found. Ask them to enable Search Discovery in Settings, or pair using an 8-character code.',
           ok: false,
         });
       }
@@ -431,10 +527,18 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
     }
   };
 
+  useEffect(() => {
+    if (initialQuery.trim().replace(/^@+/, '').length >= 2) {
+      runSearch(initialQuery).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuery]);
+
   const handleInvite = async (u: PublicUserSummary) => {
-    if (!deviceId) {
+    const devId = deviceId ?? (await getOrCreateDeviceId().catch(() => null));
+    if (!devId) {
       setStatusMsg({
-        text: 'Phone registration is still completing. Return Home and tap Retry.',
+        text: 'Phone registration is completing. Return Home and tap Retry.',
         ok: false,
       });
       return;
@@ -442,10 +546,10 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
     setInvitingId(u.userId);
     setStatusMsg(null);
     try {
-      await api.sendDirectInvite(deviceId, u.userId);
+      await api.sendDirectInvite(devId, u.userId);
       setInvitedIds(prev => ({ ...prev, [u.userId]: true }));
       setStatusMsg({
-        text: `Invitation sent to ${u.displayName}! They can tap Accept on the popup or Pair tab.`,
+        text: `Invitation sent to ${u.displayName}. They will see it on their screen or Pair tab.`,
         ok: true,
       });
     } catch (e) {
@@ -462,30 +566,25 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
     <ScreenContainer>
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>
-          Find Trusted Users
+          Find Users
         </Text>
-        <Text style={{ color: theme.colors.textSecondary }}>
-          Enter the user's handle or display name. Users are hidden by default
-          unless they enable Search Discovery in Settings.
+        <Text style={[styles.bodyText, { color: theme.colors.textSecondary }]}>
+          Search by name or @username. Only users who enable Search Discovery in
+          Settings appear here.
         </Text>
-        <TextInput
-          placeholder="Handle or name (e.g. dad_phone)"
-          placeholderTextColor={theme.colors.textSecondary}
-          autoCapitalize="none"
+        <SearchBar
           value={query}
           onChangeText={setQuery}
-          style={[
-            styles.input,
-            {
-              color: theme.colors.text,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.background,
-            },
-          ]}
+          placeholder="Name or @username (e.g. dad_phone)"
+          onSubmit={() => runSearch(query)}
+          onClear={() => {
+            setResults([]);
+            setStatusMsg(null);
+          }}
         />
         <AppButton
-          title="Search Users"
-          onPress={handleSearch}
+          title="Search Directory"
+          onPress={() => runSearch(query)}
           loading={loading}
         />
         {statusMsg && (
@@ -513,12 +612,14 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
             key={u.userId}
             style={[styles.contactRow, { borderColor: theme.colors.border }]}
           >
-            <Avatar name={u.displayName} size={38} />
+            <Avatar name={u.displayName} size={40} />
             <View style={styles.flex}>
               <Text style={[styles.contactName, { color: theme.colors.text }]}>
                 {u.displayName}
               </Text>
-              <Text style={{ color: theme.colors.textSecondary }}>
+              <Text
+                style={[styles.metaText, { color: theme.colors.textSecondary }]}
+              >
                 @{u.publicHandle}
               </Text>
             </View>
@@ -531,6 +632,14 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
             />
           </View>
         ))}
+        {onOpenPairing ? (
+          <AppButton
+            title="Pair Using 8-Character Code Instead"
+            variant="ghost"
+            compact
+            onPress={onOpenPairing}
+          />
+        ) : null}
       </Card>
     </ScreenContainer>
   );
@@ -539,9 +648,11 @@ export function UserDiscoveryScreen({ api }: { api: ApiClient }) {
 export function PairingScreen({
   api,
   onRefresh,
+  onOpenDiscovery,
 }: {
   api: ApiClient;
   onRefresh: () => Promise<void>;
+  onOpenDiscovery?: () => void;
 }) {
   const theme = useTheme();
   const deviceId = useAppStore(s => s.deviceId);
@@ -554,13 +665,21 @@ export function PairingScreen({
   } | null>(null);
   const [loadingGen, setLoadingGen] = useState(false);
   const [loadingRedeem, setLoadingRedeem] = useState(false);
+  const [busyInvId, setBusyInvId] = useState<string | null>(null);
 
   const handleGenerate = async () => {
-    if (!deviceId) return;
     setFeedback(null);
+    const devId = deviceId ?? (await getOrCreateDeviceId().catch(() => null));
+    if (!devId) {
+      setFeedback({
+        text: 'Phone registration is still syncing. Pull down on Home and try again.',
+        ok: false,
+      });
+      return;
+    }
     setLoadingGen(true);
     try {
-      const res = await api.createOneTimeCode(deviceId);
+      const res = await api.createOneTimeCode(devId);
       setGeneratedCode(res.oneTimeCode);
     } catch (e) {
       setFeedback({
@@ -573,14 +692,26 @@ export function PairingScreen({
   };
 
   const handleRedeem = async () => {
-    if (!deviceId) return;
     setFeedback(null);
+    const cleaned = redeemInput.trim().toUpperCase();
+    if (cleaned.length !== 8) {
+      setFeedback({
+        text: 'Enter the full 8-character pairing code.',
+        ok: false,
+      });
+      return;
+    }
+    const devId = deviceId ?? (await getOrCreateDeviceId().catch(() => null));
+    if (!devId) {
+      setFeedback({
+        text: 'Phone registration is still syncing. Return Home and tap Retry.',
+        ok: false,
+      });
+      return;
+    }
     setLoadingRedeem(true);
     try {
-      const res = await api.redeemPairingCode(
-        redeemInput.trim().toUpperCase(),
-        deviceId,
-      );
+      const res = await api.redeemPairingCode(cleaned, devId);
       setFeedback({
         text: `Paired with ${res.issuer.displayName} (${res.issuer.deviceName})`,
         ok: true,
@@ -602,27 +733,32 @@ export function PairingScreen({
     invId: string,
     decision: 'APPROVE' | 'REJECT',
   ) => {
-    if (!deviceId) return;
+    const devId = deviceId ?? (await getOrCreateDeviceId().catch(() => null));
+    if (!devId) return;
+    setBusyInvId(invId);
     try {
-      await api.respondToInvitation(invId, decision, deviceId);
+      await api.respondToInvitation(invId, decision, devId);
+      useAppStore.getState().removeIncomingInvitation(invId);
       await onRefresh();
     } catch (e) {
       setFeedback({
         text: e instanceof Error ? e.message : 'Could not respond',
         ok: false,
       });
+    } finally {
+      setBusyInvId(null);
     }
   };
 
   return (
-    <ScreenContainer>
+    <ScreenContainer keyboardAvoiding>
       <Card>
         <Text style={[styles.heading, { color: theme.colors.text }]}>
-          Share a Pairing Code
+          Share a One-Time Code
         </Text>
-        <Text style={{ color: theme.colors.textSecondary }}>
-          Generate a single-use 8-character code (valid for 10 minutes) and
-          enter it on your father's phone.
+        <Text style={[styles.bodyText, { color: theme.colors.textSecondary }]}>
+          Create an 8-character code (valid for 10 minutes) and enter it on your
+          family member's phone.
         </Text>
         <AppButton
           title="Generate One-Time Code"
@@ -645,7 +781,7 @@ export function PairingScreen({
               compact
               onPress={() =>
                 Share.share({
-                  message: `Use this one-time code in Dad's Mobile to pair with me: ${generatedCode}`,
+                  message: `Use this one-time code in ${APP_BRAND.name} (${APP_BRAND.domain}) to pair with me: ${generatedCode}`,
                 }).catch(() => undefined)
               }
             />
@@ -657,21 +793,14 @@ export function PairingScreen({
         <Text style={[styles.heading, { color: theme.colors.text }]}>
           Enter a Pairing Code
         </Text>
-        <TextInput
+        <FormField
           placeholder="8-character code (e.g. ABCD2345)"
-          placeholderTextColor={theme.colors.textSecondary}
           autoCapitalize="characters"
           maxLength={8}
           value={redeemInput}
-          onChangeText={setRedeemInput}
-          style={[
-            styles.input,
-            {
-              color: theme.colors.text,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.background,
-            },
-          ]}
+          onChangeText={t => setRedeemInput(t.toUpperCase())}
+          returnKeyType="done"
+          onSubmitEditing={handleRedeem}
         />
         <AppButton
           title="Pair Contact"
@@ -700,24 +829,45 @@ export function PairingScreen({
         )}
       </Card>
 
+      {onOpenDiscovery ? (
+        <Card>
+          <SectionHeader title="Search by Username" />
+          <Text
+            style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+          >
+            Already know their @username? Find them in {APP_BRAND.name}{' '}
+            directory and send a direct invite.
+          </Text>
+          <AppButton
+            title="Find Users"
+            variant="tonal"
+            onPress={onOpenDiscovery}
+          />
+        </Card>
+      ) : null}
+
       {incomingInvitations.map(inv => (
         <Card key={inv.invitationId}>
           <Text style={[styles.subheading, { color: theme.colors.text }]}>
             Invitation from {inv.issuerDisplayName}
           </Text>
-          <Text style={{ color: theme.colors.textSecondary }}>
+          <Text
+            style={[styles.metaText, { color: theme.colors.textSecondary }]}
+          >
             Device: {inv.issuerDeviceName}
           </Text>
           <View style={styles.rowWrap}>
             <AppButton
               title="Approve"
               compact
+              loading={busyInvId === inv.invitationId}
               onPress={() => handleRespond(inv.invitationId, 'APPROVE')}
             />
             <AppButton
               title="Reject"
               variant="danger"
               compact
+              disabled={busyInvId === inv.invitationId}
               onPress={() => handleRespond(inv.invitationId, 'REJECT')}
             />
           </View>
@@ -730,11 +880,15 @@ export function PairingScreen({
 export function TrustedContactsAndDevicesScreen({
   api,
   mode,
+  onStartCall,
+  onOpenPairing,
   onRefresh,
   onDeviceRevoked,
 }: {
   api: ApiClient;
   mode: 'contacts' | 'devices';
+  onStartCall?: (peerId: string, peerName: string, callType: CallType) => void;
+  onOpenPairing?: () => void;
   onRefresh: () => Promise<void>;
   onDeviceRevoked?: (deviceId: string) => Promise<void> | void;
 }) {
@@ -742,6 +896,7 @@ export function TrustedContactsAndDevicesScreen({
   const relationships = useAppStore(s => s.relationships);
   const devices = useAppStore(s => s.devices);
   const currentDeviceId = useAppStore(s => s.deviceId);
+  const [contactFilter, setContactFilter] = useState('');
   const [reportTarget, setReportTarget] = useState<string | null>(null);
   const [reportDesc, setReportDesc] = useState('');
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
@@ -877,7 +1032,9 @@ export function TrustedContactsAndDevicesScreen({
             )}
           </View>
           {devices.length === 0 ? (
-            <Text style={{ color: theme.colors.textSecondary }}>
+            <Text
+              style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+            >
               No registered devices found.
             </Text>
           ) : (
@@ -897,8 +1054,13 @@ export function TrustedContactsAndDevicesScreen({
                     >
                       {d.deviceName} {isCurrent ? '(This Phone)' : ''}
                     </Text>
-                    <Text style={{ color: theme.colors.textSecondary }}>
-                      {d.manufacturer} {d.model} • Android {d.androidVersion}{' '}
+                    <Text
+                      style={[
+                        styles.metaText,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      {d.manufacturer} {d.model} · Android {d.androidVersion}{' '}
                       (API {d.apiLevel})
                     </Text>
                     <StatusBadge
@@ -945,34 +1107,81 @@ export function TrustedContactsAndDevicesScreen({
     );
   }
 
+  const normalizedFilter = contactFilter
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+  const filtered = normalizedFilter
+    ? relationships.filter(
+        r =>
+          r.peer.displayName.toLowerCase().includes(normalizedFilter) ||
+          r.peer.publicHandle.toLowerCase().includes(normalizedFilter),
+      )
+    : relationships;
+
   return (
     <ScreenContainer>
       <Card>
-        <Text style={[styles.heading, { color: theme.colors.text }]}>
-          Manage Trusted Contacts
-        </Text>
-        {relationships.length === 0 ? (
-          <Text style={{ color: theme.colors.textSecondary }}>
-            No trusted contacts yet.
+        <SectionHeader
+          title="Trusted Contacts"
+          actionLabel={onOpenPairing ? '+ Pair' : undefined}
+          onAction={onOpenPairing}
+        />
+        <SearchBar
+          value={contactFilter}
+          onChangeText={setContactFilter}
+          placeholder="Filter contacts by name or @handle"
+        />
+        {filtered.length === 0 ? (
+          <Text
+            style={[styles.bodyText, { color: theme.colors.textSecondary }]}
+          >
+            {relationships.length === 0
+              ? 'No trusted contacts yet.'
+              : 'No contacts match that search.'}
           </Text>
         ) : (
-          relationships.map(rel => (
+          filtered.map(rel => (
             <View
               key={rel.relationshipId}
-              style={[styles.contactRow, { borderColor: theme.colors.border }]}
+              style={[styles.contactCard, { borderColor: theme.colors.border }]}
             >
-              <Avatar name={rel.peer.displayName} size={38} />
-              <View style={styles.flex}>
-                <Text
-                  style={[styles.contactName, { color: theme.colors.text }]}
-                >
-                  {rel.peer.displayName}
-                </Text>
-                <Text style={{ color: theme.colors.textSecondary }}>
-                  @{rel.peer.publicHandle}
-                </Text>
+              <View style={styles.contactTop}>
+                <Avatar name={rel.peer.displayName} size={40} />
+                <View style={styles.flex}>
+                  <Text
+                    style={[styles.contactName, { color: theme.colors.text }]}
+                  >
+                    {rel.peer.displayName}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.metaText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    @{rel.peer.publicHandle}
+                  </Text>
+                </View>
+                <StatusBadge
+                  label={rel.online ? 'Online' : 'Offline'}
+                  tone={rel.online ? 'success' : 'neutral'}
+                />
               </View>
-              <View style={styles.colGap}>
+              <View style={styles.rowWrap}>
+                {onStartCall ? (
+                  <AppButton
+                    title="Call"
+                    compact
+                    onPress={() =>
+                      onStartCall(
+                        rel.peer.userId,
+                        rel.peer.displayName,
+                        'audio',
+                      )
+                    }
+                  />
+                ) : null}
                 <AppButton
                   title="Remove"
                   variant="outline"
@@ -1020,19 +1229,10 @@ export function TrustedContactsAndDevicesScreen({
           <Text style={[styles.subheading, { color: theme.colors.error }]}>
             Block & Report User
           </Text>
-          <TextInput
+          <FormField
             placeholder="Reason for blocking/reporting"
-            placeholderTextColor={theme.colors.textSecondary}
             value={reportDesc}
             onChangeText={setReportDesc}
-            style={[
-              styles.input,
-              {
-                color: theme.colors.text,
-                borderColor: theme.colors.border,
-                backgroundColor: theme.colors.background,
-              },
-            ]}
           />
           <View style={styles.rowWrap}>
             <AppButton
@@ -1087,10 +1287,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  linkText: { fontSize: 14, fontWeight: '700' },
-  heading: { fontSize: 20, fontWeight: '800' },
-  subheading: { fontSize: 16, fontWeight: '800' },
+  heading: { fontSize: 19, fontWeight: '800', letterSpacing: -0.3 },
+  subheading: { fontSize: 16, fontWeight: '700' },
+  metaText: { fontSize: 12 },
+  bodyText: { fontSize: 13, lineHeight: 19 },
+  errorText: { fontSize: 13, fontWeight: '600' },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  actionRow: { flexDirection: 'row', gap: 8 },
   contactCard: {
     paddingVertical: 12,
     borderBottomWidth: 1,
@@ -1104,26 +1307,19 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     gap: 10,
   },
-  contactName: { fontSize: 16, fontWeight: '700' },
+  contactName: { fontSize: 15, fontWeight: '700' },
   recentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderBottomWidth: 1,
   },
-  recentTitle: { fontSize: 13, fontWeight: '700' },
-  emptyBox: { paddingVertical: 12, gap: 10 },
+  recentTitle: { fontSize: 14, fontWeight: '600' },
+  emptyBox: { paddingVertical: 10, gap: 10 },
   emptyTitle: { fontSize: 15, fontWeight: '700' },
   emptyDesc: { fontSize: 13, lineHeight: 19 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-  },
-  codeBox: { padding: 16, borderRadius: 12, alignItems: 'center', gap: 10 },
-  codeText: { fontSize: 30, fontWeight: '800', letterSpacing: 4 },
-  feedbackBox: { padding: 12, borderRadius: 10 },
+  codeBox: { padding: 16, borderRadius: 14, alignItems: 'center', gap: 10 },
+  codeText: { fontSize: 28, fontWeight: '800', letterSpacing: 4 },
+  feedbackBox: { padding: 12, borderRadius: 12, gap: 8 },
 });

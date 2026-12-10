@@ -28,6 +28,12 @@ export type ConnectionPhase =
   | 'OFFLINE'
   | 'ERROR';
 
+export interface SignupProfileDraft {
+  displayName: string;
+  publicHandle: string;
+  discoverable: boolean;
+}
+
 export interface AppState {
   isDarkTheme: boolean;
   toggleTheme: () => void;
@@ -38,6 +44,7 @@ export interface AppState {
   deviceRegistered: boolean;
   connectionPhase: ConnectionPhase;
   initError: string | null;
+  pendingSignupProfile: SignupProfileDraft | null;
   user: UserProfile | null;
   deviceId: string | null;
   capabilities: DeviceCapabilitySnapshot | null;
@@ -46,6 +53,7 @@ export interface AppState {
   setServerConnected: (connected: boolean) => void;
   setDeviceRegistered: (registered: boolean) => void;
   setConnectionPhase: (phase: ConnectionPhase, error?: string | null) => void;
+  setPendingSignupProfile: (draft: SignupProfileDraft | null) => void;
   setUser: (user: UserProfile | null) => void;
   setDeviceId: (id: string) => void;
   setCapabilities: (cap: DeviceCapabilitySnapshot) => void;
@@ -112,6 +120,7 @@ export const useAppStore = create<AppState>(set => ({
   deviceRegistered: false,
   connectionPhase: 'INITIALIZING',
   initError: null,
+  pendingSignupProfile: null,
   user: null,
   deviceId: null,
   capabilities: null,
@@ -121,6 +130,8 @@ export const useAppStore = create<AppState>(set => ({
   setDeviceRegistered: deviceRegistered => set({ deviceRegistered }),
   setConnectionPhase: (connectionPhase, initError = null) =>
     set({ connectionPhase, initError }),
+  setPendingSignupProfile: pendingSignupProfile =>
+    set({ pendingSignupProfile }),
   setUser: user => set({ user }),
   setDeviceId: deviceId => set({ deviceId }),
   setCapabilities: capabilities => set({ capabilities }),
