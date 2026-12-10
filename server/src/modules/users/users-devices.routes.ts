@@ -90,7 +90,15 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     const existing = existingDevices.find((d) => d.deviceId === parsed.data.deviceId);
 
     if (existing?.revokedAt) {
-      return reply.code(403).send({ error: 'DEVICE_REVOKED', message: 'Revoked device cannot re-register' });
+      const revokedMs = Date.parse(existing.revokedAt);
+      const tokenAuthMs = (req.authUser!.authTime ?? 0) * 1000;
+      // Allow the account owner to re-activate their own phone only after a fresh login post-revocation
+      if (!Number.isFinite(revokedMs) || tokenAuthMs <= revokedMs) {
+        return reply.code(403).send({
+          error: 'DEVICE_REVOKED',
+          message: 'This device was revoked. Please sign out and sign back in to re-activate it.',
+        });
+      }
     }
 
     if (!existing && activeDevices.length >= env.MAX_DEVICES_PER_USER) {

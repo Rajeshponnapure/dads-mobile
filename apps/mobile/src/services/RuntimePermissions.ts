@@ -4,18 +4,25 @@ export type PermissionOutcome = 'GRANTED' | 'DENIED' | 'NEVER_ASK_AGAIN';
 
 async function requestSingle(permission: Parameters<typeof PermissionsAndroid.request>[0], title: string, message: string): Promise<PermissionOutcome> {
   if (Platform.OS !== 'android') return 'GRANTED';
-  const already = await PermissionsAndroid.check(permission);
+  const already = await PermissionsAndroid.check(permission).catch(() => false);
   if (already) return 'GRANTED';
 
-  const result = await PermissionsAndroid.request(permission, {
-    title,
-    message,
-    buttonPositive: 'Allow',
-    buttonNegative: 'Not Now',
-  });
-
-  if (result === PermissionsAndroid.RESULTS.GRANTED) return 'GRANTED';
-  if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'NEVER_ASK_AGAIN';
+  // Retry briefly if launching from lockscreen/notification while MainActivity is still attaching
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const result = await PermissionsAndroid.request(permission, {
+        title,
+        message,
+        buttonPositive: 'Allow',
+        buttonNegative: 'Not Now',
+      });
+      if (result === PermissionsAndroid.RESULTS.GRANTED) return 'GRANTED';
+      if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'NEVER_ASK_AGAIN';
+      return 'DENIED';
+    } catch {
+      await new Promise<void>((r) => setTimeout(r, 350));
+    }
+  }
   return 'DENIED';
 }
 

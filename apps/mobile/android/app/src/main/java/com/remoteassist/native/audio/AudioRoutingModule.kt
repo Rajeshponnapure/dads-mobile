@@ -43,17 +43,20 @@ class AudioRoutingModule(private val reactContext: ReactApplicationContext) :
             am.isMicrophoneMute = false
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Honor connected Bluetooth/wired headset automatically, otherwise default to earpiece
-                val devices = am.availableCommunicationDevices
-                val preferred = devices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-                if (preferred != null) {
-                    am.setCommunicationDevice(preferred)
+                try {
+                    val devices = am.availableCommunicationDevices
+                    val preferred = devices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                    } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                    if (preferred != null) {
+                        am.setCommunicationDevice(preferred)
+                    }
+                } catch (_: Exception) {
+                    // Do not fail call startup if OS audio communication device is transitioning
                 }
             } else {
                 @Suppress("DEPRECATION")

@@ -289,7 +289,7 @@ test('TURN service supports managed TURN username/credential configuration', () 
 });
 
 test('BUG-006/008/009/012: History enrichment, pending request & active session recovery, stale ring expiry, and device revocation termination', async () => {
-  const { app, store, notifications } = await createTestHarness();
+  const { app, store, verifier, notifications } = await createTestHarness();
 
   await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_alice' } });
   await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_bob' } });
@@ -362,6 +362,16 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
     headers: { authorization: 'Bearer tok_bob' },
     payload: { decision: 'ACCEPT', calleeDeviceId: 'dev_bob_2', idempotencyKey: 'idem_acc_vid_1' },
   });
+
+  // Idempotent duplicate accept from same device must succeed 200 instead of 409
+  const dupAcceptRes = await app.inject({
+    method: 'POST',
+    url: `/v1/calls/${videoCall.callId}/respond`,
+    headers: { authorization: 'Bearer tok_bob' },
+    payload: { decision: 'ACCEPT', calleeDeviceId: 'dev_bob_2', idempotencyKey: 'idem_acc_vid_2' },
+  });
+  assert.equal(dupAcceptRes.statusCode, 200);
+  assert.equal(dupAcceptRes.json().call.state, 'ACCEPTED');
 
   // Verify single-call lookup (BUG-012)
   const getCallRes = await app.inject({
@@ -458,11 +468,36 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
   assert.equal(blockedAfterRevoke.statusCode, 403);
   assert.equal(blockedAfterRevoke.json().error, 'DEVICE_REVOKED');
 
+  // Re-registering with the SAME pre-revocation token must still fail (SEC-IA-06)
+  const reregOldTok = await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_bob', 'x-device-id': 'dev_bob_2' },
+    payload: { deviceId: 'dev_bob_2', deviceName: 'Dad Redmi', pushToken: 'fcm_b2_new', capabilityProfile: sampleCapabilities },
+  });
+  assert.equal(reregOldTok.statusCode, 403);
+  assert.equal(reregOldTok.json().error, 'DEVICE_REVOKED');
+
+  // Fresh login (authTime after revokedAt) reactivates the SAME single device cleanly without creating duplicates
+  verifier.tokens.set('tok_bob_fresh', {
+    uid: 'user_bob',
+    email: 'bob@example.com',
+    authTime: Math.floor(Date.now() / 1000) + 5,
+  });
+  const reactivateRes = await app.inject({
+    method: 'POST',
+    url: '/v1/devices/register',
+    headers: { authorization: 'Bearer tok_bob_fresh', 'x-device-id': 'dev_bob_2' },
+    payload: { deviceId: 'dev_bob_2', deviceName: 'Dad Redmi', pushToken: 'fcm_b2_new', capabilityProfile: sampleCapabilities },
+  });
+  assert.equal(reactivateRes.statusCode, 200);
+  assert.equal(reactivateRes.json().device.revokedAt, null);
+
   // Deleting a device permanently removes it from the user's Registered Devices list
   const deleteRes = await app.inject({
     method: 'DELETE',
     url: '/v1/devices/dev_bob_2',
-    headers: { authorization: 'Bearer tok_bob', 'content-type': 'application/json' },
+    headers: { authorization: 'Bearer tok_bob_fresh', 'content-type': 'application/json' },
   });
   assert.equal(deleteRes.statusCode, 200);
   assert.equal(deleteRes.json().deleted, true);

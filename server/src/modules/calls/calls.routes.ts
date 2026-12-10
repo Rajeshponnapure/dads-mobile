@@ -72,6 +72,13 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
     if (!callee || callee.status === 'SUSPENDED' || callee.status === 'DELETED') {
       return reply.code(404).send({ error: 'UNREACHABLE', message: 'Recipient unavailable' });
     }
+    const calleeDevicesAll = await store.listUserDevices(calleeId);
+    if (!calleeDevicesAll.some((d) => d.revokedAt === null)) {
+      return reply.code(404).send({
+        error: 'UNREACHABLE',
+        message: 'Recipient has no active signed-in phone. Ask them to open Dad\'s Mobile.',
+      });
+    }
 
     // Busy check (expire any stale uncleaned RINGING calls older than 60s first)
     const calleeActive = await expireStaleRingingCalls(calleeId);
@@ -168,6 +175,14 @@ export async function registerCallRoutes(app: FastifyInstance, deps: CallRouteDe
         : parsed.data.decision === 'BUSY'
           ? 'BUSY'
           : 'REJECTED';
+
+    // Idempotent if this exact device already transitioned this call to the same state
+    if (call.state === targetState && call.calleeDeviceId === parsed.data.calleeDeviceId) {
+      return {
+        call,
+        iceServers: targetState === 'ACCEPTED' ? generateIceServers(uid, env) : [],
+      };
+    }
 
     // SEC-AC-05: Monotonic state transition check
     if (!isValidCallTransition(call.state, targetState)) {

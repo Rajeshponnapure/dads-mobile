@@ -62,8 +62,10 @@ export function createAuthMiddleware(verifier: AuthVerifier, store: DataStore) {
     }
 
     // SEC-IA-06: If caller specifies x-device-id, verify it is not revoked
+    // (Allow POST /v1/devices/register so freshly signed-in sessions can check authTime & re-activate.)
+    const isDeviceRegister = req.method === 'POST' && req.url.startsWith('/v1/devices/register');
     const deviceIdHeader = req.headers['x-device-id'];
-    if (typeof deviceIdHeader === 'string' && deviceIdHeader.length > 0) {
+    if (!isDeviceRegister && typeof deviceIdHeader === 'string' && deviceIdHeader.length > 0) {
       const device = await store.getDevice(identity.uid, deviceIdHeader);
       if (device && device.revokedAt !== null) {
         return reply.code(403).send({ error: 'DEVICE_REVOKED', message: 'This device has been revoked' });

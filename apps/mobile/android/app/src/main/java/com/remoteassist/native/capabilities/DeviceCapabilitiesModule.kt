@@ -23,12 +23,29 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.remoteassist.native.accessibility.RemoteControlAccessibilityService
+import java.security.MessageDigest
 import java.time.Instant
 
 class DeviceCapabilitiesModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
     override fun getName(): String = "DeviceCapabilitiesModule"
+
+    @ReactMethod
+    fun getStableDeviceId(promise: Promise) {
+        try {
+            val androidId = Settings.Secure.getString(
+                reactContext.contentResolver,
+                Settings.Secure.ANDROID_ID
+            ) ?: "${Build.MANUFACTURER}_${Build.MODEL}_${Build.DEVICE}"
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$androidId:${reactContext.packageName}".toByteArray(Charsets.UTF_8))
+            val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+            promise.resolve("dev_$hex")
+        } catch (e: Exception) {
+            promise.reject("DEVICE_ID_ERROR", e.message, e)
+        }
+    }
 
     @ReactMethod
     fun getCapabilityInventory(promise: Promise) {

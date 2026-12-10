@@ -107,8 +107,8 @@ class IncomingCallModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun emitAction(data: PendingCallAction) {
-        if (!reactContext.hasActiveReactInstance()) return
+    private fun emitAction(data: PendingCallAction): Boolean {
+        if (!reactContext.hasActiveReactInstance()) return false
         val params = Arguments.createMap().apply {
             putString("action", data.action)
             putString("callId", data.callId)
@@ -118,6 +118,7 @@ class IncomingCallModule(private val reactContext: ReactApplicationContext) :
         reactContext
             .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
             .emit("IncomingCallNativeAction", params)
+        return true
     }
 
     data class PendingCallAction(
@@ -144,18 +145,24 @@ class IncomingCallModule(private val reactContext: ReactApplicationContext) :
             context: Context? = null
         ) {
             val data = PendingCallAction(action, callId, callerName, callType)
+            val emitted = instance?.emitAction(data) ?: false
             synchronized(lock) {
-                pendingAction = data
-                context?.getSharedPreferences("remote_assist_call", Context.MODE_PRIVATE)
-                    ?.edit()
-                    ?.putString("action", action)
-                    ?.putString("callId", callId)
-                    ?.putString("callerName", callerName)
-                    ?.putString("callType", callType)
-                    ?.putLong("recordedAt", System.currentTimeMillis())
-                    ?.apply()
+                if (emitted) {
+                    // Already delivered live to React Native JS; clear pending to avoid duplicate ACCEPT calls
+                    pendingAction = null
+                    context?.getSharedPreferences("remote_assist_call", Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
+                } else {
+                    pendingAction = data
+                    context?.getSharedPreferences("remote_assist_call", Context.MODE_PRIVATE)
+                        ?.edit()
+                        ?.putString("action", action)
+                        ?.putString("callId", callId)
+                        ?.putString("callerName", callerName)
+                        ?.putString("callType", callType)
+                        ?.putLong("recordedAt", System.currentTimeMillis())
+                        ?.apply()
+                }
             }
-            instance?.emitAction(data)
         }
     }
 }

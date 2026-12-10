@@ -4,6 +4,7 @@ import type { CallType, ControlCommand, DeviceCapabilitySnapshot } from '@remote
 export type AudioRoute = 'earpiece' | 'speaker' | 'wired' | 'bluetooth';
 
 interface DeviceCapabilitiesNative {
+  getStableDeviceId(): Promise<string>;
   getCapabilityInventory(): Promise<DeviceCapabilitySnapshot>;
   openAccessibilitySettings(): Promise<boolean>;
   openAppDetailsSettings(): Promise<boolean>;

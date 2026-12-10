@@ -46,9 +46,11 @@ export class WebRTCManager {
   private sessionClockOffsetMs: number | null = null;
   private isPolite = false;
   private makingOffer = false;
+  private hasRemoteDescription = false;
   private offerChain: Promise<void> = Promise.resolve();
   private pendingOffer: { callId: string; sdp: string } | null = null;
   private pendingIceCandidates: Array<{
+    callId?: string;
     candidate: string;
     sdpMid: string | null;
     sdpMLineIndex: number | null;
@@ -77,16 +79,21 @@ export class WebRTCManager {
     withVideo = false,
     isInitiator = false,
   ): Promise<void> {
-    await this.cleanupAll();
+    // Preserve any remote offer/ICE packets that already arrived for this exact callId while setting up
+    await this.cleanupAll(callId);
     this.activeCallId = callId;
     this.isPolite = !isInitiator;
+    this.hasRemoteDescription = false;
 
-    const pc = new RTCPeerConnection({
-      iceServers: iceServers.map((s) => ({
+    const validServers = iceServers
+      .filter((s) => Array.isArray(s.urls) && s.urls.length > 0)
+      .map((s) => ({
         urls: s.urls,
         ...(s.username ? { username: s.username } : {}),
         ...(s.credential ? { credential: s.credential } : {}),
-      })),
+      }));
+    const pc = new RTCPeerConnection({
+      iceServers: validServers.length > 0 ? validServers : [{ urls: 'stun:stun.l.google.com:19302' }],
     });
 
     (pc as unknown as { onicecandidate: (e: { candidate: RTCIceCandidate | null }) => void }).onicecandidate = (
@@ -193,12 +200,26 @@ export class WebRTCManager {
       this.pendingOffer = null;
       await this.handleRemoteOffer(offer.callId, offer.sdp);
     }
-    if (this.pendingIceCandidates.length > 0) {
-      const queued = [...this.pendingIceCandidates];
-      this.pendingIceCandidates = [];
-      for (const c of queued) {
-        await this.handleRemoteIceCandidate(c.candidate, c.sdpMid, c.sdpMLineIndex).catch(() => undefined);
-      }
+    await this.flushPendingIceCandidates();
+  }
+
+  private async flushPendingIceCandidates(): Promise<void> {
+    if (!this.pc || !this.hasRemoteDescription || this.pendingIceCandidates.length === 0) {
+      return;
+    }
+    const queued = [...this.pendingIceCandidates];
+    this.pendingIceCandidates = [];
+    for (const c of queued) {
+      if (c.callId && this.activeCallId && c.callId !== this.activeCallId) continue;
+      await this.pc
+        .addIceCandidate(
+          new RTCIceCandidate({
+            candidate: c.candidate,
+            sdpMid: c.sdpMid ?? undefined,
+            sdpMLineIndex: c.sdpMLineIndex ?? undefined,
+          }),
+        )
+        .catch(() => undefined);
     }
   }
 
@@ -300,6 +321,8 @@ export class WebRTCManager {
       return;
     }
     await this.pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp }));
+    this.hasRemoteDescription = true;
+    await this.flushPendingIceCandidates();
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
     this.signaling.emit('rtc:answer', {
@@ -312,11 +335,18 @@ export class WebRTCManager {
   async handleRemoteAnswer(sdp: string): Promise<void> {
     if (!this.pc) return;
     await this.pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp }));
+    this.hasRemoteDescription = true;
+    await this.flushPendingIceCandidates();
   }
 
-  async handleRemoteIceCandidate(candidate: string, sdpMid: string | null, sdpMLineIndex: number | null): Promise<void> {
-    if (!this.pc) {
-      this.pendingIceCandidates.push({ candidate, sdpMid, sdpMLineIndex });
+  async handleRemoteIceCandidate(
+    candidate: string,
+    sdpMid: string | null,
+    sdpMLineIndex: number | null,
+    callId?: string,
+  ): Promise<void> {
+    if (!this.pc || !this.hasRemoteDescription) {
+      this.pendingIceCandidates.push({ callId, candidate, sdpMid, sdpMLineIndex });
       return;
     }
     await this.pc.addIceCandidate(
@@ -582,7 +612,7 @@ export class WebRTCManager {
     }, 3000);
   }
 
-  async cleanupAll(): Promise<void> {
+  async cleanupAll(preserveForCallId?: string): Promise<void> {
     if (this.statsTimer) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;
@@ -630,8 +660,13 @@ export class WebRTCManager {
     this.sessionClockOffsetMs = null;
     this.makingOffer = false;
     this.isPolite = false;
-    this.pendingOffer = null;
-    this.pendingIceCandidates = [];
+    this.hasRemoteDescription = false;
+    if (!preserveForCallId || this.pendingOffer?.callId !== preserveForCallId) {
+      this.pendingOffer = null;
+    }
+    this.pendingIceCandidates = preserveForCallId
+      ? this.pendingIceCandidates.filter((c) => !c.callId || c.callId === preserveForCallId)
+      : [];
     await AudioRoutingBridge.stopCallAudio().catch(() => undefined);
   }
 }

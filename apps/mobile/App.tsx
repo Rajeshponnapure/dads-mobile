@@ -80,6 +80,7 @@ export default function App() {
   const [localCameraStream, setLocalCameraStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const iceServersRef = useRef<TurnIceServerConfig[]>([]);
+  const inFlightCallDecisionRef = useRef<string | null>(null);
   const actionsRef = useRef<{
     acceptCall: (callIdOverride?: string, callTypeOverride?: CallType, callerNameOverride?: string) => Promise<void>;
     rejectCall: (callIdOverride?: string) => Promise<void>;
@@ -175,6 +176,15 @@ export default function App() {
     const pushToken = await messaging().getToken().catch(() => null);
 
     try {
+      // Register / reactivate this phone BEFORE fetching profile/calls so fresh sign-in after
+      // revocation unlocks cleanly and callers immediately see this phone as active.
+      await api.registerDevice({
+        deviceId: devId,
+        deviceName: `${cap.manufacturer} ${cap.model}`,
+        pushToken,
+        capabilityProfile: cap,
+      });
+
       const [meRes, relsRes, invsRes, devsRes, activeCallsRes, pendingReqsRes, activeSessRes] = await Promise.all([
         api.getMe(),
         api.listRelationships(),
@@ -232,13 +242,6 @@ export default function App() {
       } else if (useAppStore.getState().activeSession) {
         useAppStore.getState().setActiveSession(null);
       }
-
-      await api.registerDevice({
-        deviceId: devId,
-        deviceName: `${cap.manufacturer} ${cap.model}`,
-        pushToken,
-        capabilityProfile: cap,
-      });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'DEVICE_REVOKED') {
         await handleForceDeviceLogout();
@@ -300,16 +303,23 @@ export default function App() {
           const curUser = useAppStore.getState().user;
           useAppStore.getState().setActiveCall(payload.call, useAppStore.getState().incomingCallCallerName);
           if (curUser && payload.call.callerId === curUser.userId) {
-            const withVideo = payload.call.callType === 'video';
-            useAppStore.getState().setCameraOn(withVideo);
-            syncForegroundNotification();
-            await webrtc.initPeerConnection(payload.call.callId, iceServersRef.current, withVideo, true);
-            await webrtc.createAndSendOffer(payload.call.callId);
-            const routes = await AudioRoutingBridge.getAvailableRoutes().catch(() => ['earpiece', 'speaker'] as AudioRoute[]);
-            useAppStore.getState().setAvailableAudioRoutes(routes);
+            try {
+              const withVideo = payload.call.callType === 'video';
+              useAppStore.getState().setCameraOn(withVideo);
+              syncForegroundNotification();
+              await webrtc.initPeerConnection(payload.call.callId, iceServersRef.current, withVideo, true);
+              await webrtc.createAndSendOffer(payload.call.callId);
+              const routes = await AudioRoutingBridge.getAvailableRoutes().catch(() => ['earpiece', 'speaker'] as AudioRoute[]);
+              useAppStore.getState().setAvailableAudioRoutes(routes);
+            } catch (e) {
+              Alert.alert('Media Setup Failed', e instanceof Error ? e.message : 'Could not start call audio.');
+            }
           }
         },
-        onCallReject: async () => {
+        onCallReject: async (p) => {
+          const payload = (p ?? {}) as { call?: CallRecord };
+          const curId = useAppStore.getState().activeCall?.callId;
+          if (payload.call?.callId && curId && payload.call.callId !== curId) return;
           await IncomingCallBridge.stopRinging().catch(() => undefined);
           useAppStore.getState().setActiveCall(null);
           useAppStore.getState().setCameraOn(false);
@@ -317,7 +327,10 @@ export default function App() {
           syncForegroundNotification();
           navigate('Home');
         },
-        onCallEnd: async () => {
+        onCallEnd: async (p) => {
+          const payload = (p ?? {}) as { call?: CallRecord };
+          const curId = useAppStore.getState().activeCall?.callId;
+          if (payload.call?.callId && curId && payload.call.callId !== curId) return;
           await IncomingCallBridge.stopRinging().catch(() => undefined);
           useAppStore.getState().setActiveCall(null);
           useAppStore.getState().setActiveSession(null);
@@ -329,15 +342,17 @@ export default function App() {
         },
         onRtcOffer: async (p) => {
           const payload = p as { callId: string; sdp: string };
-          await webrtc.handleRemoteOffer(payload.callId, payload.sdp);
+          await webrtc.handleRemoteOffer(payload.callId, payload.sdp).catch(() => undefined);
         },
         onRtcAnswer: async (p) => {
           const payload = p as { sdp: string };
-          await webrtc.handleRemoteAnswer(payload.sdp);
+          await webrtc.handleRemoteAnswer(payload.sdp).catch(() => undefined);
         },
         onRtcIceCandidate: async (p) => {
-          const payload = p as { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null };
-          await webrtc.handleRemoteIceCandidate(payload.candidate, payload.sdpMid, payload.sdpMLineIndex);
+          const payload = p as { callId?: string; candidate: string; sdpMid: string | null; sdpMLineIndex: number | null };
+          await webrtc
+            .handleRemoteIceCandidate(payload.candidate, payload.sdpMid, payload.sdpMLineIndex, payload.callId)
+            .catch(() => undefined);
         },
         onRtcMediaMeta: (p) => {
           const payload = p as {
@@ -488,6 +503,10 @@ export default function App() {
           await requestNotificationPermission();
           const devId = await getOrCreateDeviceId();
           const res = await api.createCall(peerId, devId, `call_${Date.now()}`, callType);
+          if (res.call.state === 'BUSY' || res.call.endedAt !== null) {
+            Alert.alert('Contact Unavailable', `${peerName} is currently on another call.`);
+            return;
+          }
           iceServersRef.current = res.iceServers;
           useAppStore.getState().setActiveCall(res.call, peerName);
           navigate('Call');
@@ -496,17 +515,23 @@ export default function App() {
         }
       },
       acceptCall: async (callIdOverride?: string, callTypeOverride?: CallType, callerNameOverride?: string) => {
+        const call = useAppStore.getState().activeCall;
+        const targetCallId = callIdOverride ?? call?.callId;
+        if (!targetCallId) return;
+        const decisionKey = `ACCEPT:${targetCallId}`;
+        if (inFlightCallDecisionRef.current === decisionKey) return;
+        inFlightCallDecisionRef.current = decisionKey;
         try {
           await IncomingCallBridge.stopRinging().catch(() => undefined);
-          const call = useAppStore.getState().activeCall;
-          const targetCallId = callIdOverride ?? call?.callId;
           const callType = callTypeOverride ?? call?.callType ?? 'audio';
           const callerLabel = callerNameOverride ?? useAppStore.getState().incomingCallCallerName;
           const devId = await getOrCreateDeviceId();
-          if (!targetCallId) return;
           const mic = await requestMicrophonePermission();
           if (mic !== 'GRANTED') {
-            Alert.alert('Microphone Required', 'Allow microphone access to answer calls.');
+            Alert.alert('Microphone Required', 'Allow microphone access to answer calls.', [
+              { text: 'Open Settings', onPress: () => DeviceCapabilitiesBridge.openAppDetailsSettings() },
+              { text: 'Cancel', style: 'cancel' },
+            ]);
             return;
           }
           let withVideo = callType === 'video';
@@ -516,7 +541,7 @@ export default function App() {
               withVideo = false;
             }
           }
-          const res = await api.respondCall(targetCallId, 'ACCEPT', devId, `acc_${Date.now()}`);
+          const res = await api.respondCall(targetCallId, 'ACCEPT', devId, `acc_${targetCallId}_${devId}`);
           iceServersRef.current = res.iceServers;
           useAppStore.getState().setActiveCall(res.call, callerLabel);
           useAppStore.getState().setCameraOn(withVideo);
@@ -526,20 +551,31 @@ export default function App() {
           useAppStore.getState().setAvailableAudioRoutes(routes);
         } catch (e) {
           Alert.alert('Accept Failed', e instanceof Error ? e.message : 'Could not accept call');
+        } finally {
+          if (inFlightCallDecisionRef.current === decisionKey) {
+            inFlightCallDecisionRef.current = null;
+          }
         }
       },
       rejectCall: async (callIdOverride?: string) => {
+        const call = useAppStore.getState().activeCall;
+        const targetCallId = callIdOverride ?? call?.callId;
+        if (!targetCallId) return;
+        const decisionKey = `REJECT:${targetCallId}`;
+        if (inFlightCallDecisionRef.current === decisionKey) return;
+        inFlightCallDecisionRef.current = decisionKey;
         try {
           await IncomingCallBridge.stopRinging().catch(() => undefined);
-          const call = useAppStore.getState().activeCall;
-          const targetCallId = callIdOverride ?? call?.callId;
           const devId = await getOrCreateDeviceId();
-          if (!targetCallId) return;
-          await api.respondCall(targetCallId, 'REJECT', devId, `rej_${Date.now()}`);
+          await api.respondCall(targetCallId, 'REJECT', devId, `rej_${targetCallId}_${devId}`);
           useAppStore.getState().setActiveCall(null);
           navigate('Home');
         } catch (e) {
           Alert.alert('Error', e instanceof Error ? e.message : 'Could not reject call');
+        } finally {
+          if (inFlightCallDecisionRef.current === decisionKey) {
+            inFlightCallDecisionRef.current = null;
+          }
         }
       },
       endCall: async () => {
