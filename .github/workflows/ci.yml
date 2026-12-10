@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -54,7 +54,9 @@ jobs:
           npm run test:mobile
       - name: Android Debug Build
         working-directory: apps/mobile/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
 
   secret-scan:
     runs-on: ubuntu-latest
