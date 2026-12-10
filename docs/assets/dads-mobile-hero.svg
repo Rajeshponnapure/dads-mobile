@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="100%" role="img" aria-label="Dad's Mobile — Consent-First Android Remote Assistance & Real-Time Calling">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090E1A" />
+      <stop offset="55%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#13233F" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3B82F6" />
+      <stop offset="50%" stop-color="#2DD4BF" />
+      <stop offset="100%" stop-color="#60A5FA" />
+    </linearGradient>
+    <style>
+      .pulse {
+        transform-origin: center;
+        animation: pulseAnim 2.6s ease-in-out infinite;
+      }
+      .flow {
+        stroke-dasharray: 8 8;
+        animation: flowAnim 1.8s linear infinite;
+      }
+      .floatSlow {
+        animation: floatAnim 4s ease-in-out infinite;
+      }
+      @keyframes pulseAnim {
+        0%, 100% { opacity: 0.35; r: 16; }
+        50% { opacity: 0.9; r: 22; }
+      }
+      @keyframes flowAnim {
+        to { stroke-dashoffset: -32; }
+      }
+      @keyframes floatAnim {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-4px); }
+      }
+    </style>
+  </defs>
+
+  <rect width="960" height="280" rx="20" fill="url(#bgGrad)" />
+  <rect x="1" y="1" width="958" height="278" rx="19" fill="none" stroke="#1E293B" stroke-width="1.5" />
+
+  <!-- Subtle background grid accents -->
+  <circle cx="820" cy="48" r="110" fill="#2563EB" opacity="0.08" />
+  <circle cx="140" cy="240" r="95" fill="#0D9488" opacity="0.08" />
+
+  <!-- Left copy -->
+  <rect x="44" y="42" width="164" height="26" rx="13" fill="#172554" stroke="#2563EB" stroke-width="1" />
+  <circle cx="60" cy="55" r="4" fill="#4ADE80" />
+  <text x="72" y="59" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11.5" font-weight="600" fill="#93C5FD">dads-mobile.onrender.com</text>
+
+  <text x="44" y="106" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="38" font-weight="800" fill="#F8FAFC" letter-spacing="-0.8">Dad's Mobile</text>
+  <text x="44" y="138" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15.5" font-weight="500" fill="#94A3B8">Consent-First Android Remote Assistance &amp; Real-Time Voice / Video Calling</text>
+
+  <!-- Feature pills -->
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" font-weight="600">
+    <rect x="44" y="164" width="114" height="30" rx="15" fill="#1E293B" stroke="#334155" />
+    <text x="61" y="183" fill="#E2E8F0">Opus Voice</text>
+
+    <rect x="166" y="164" width="118" height="30" rx="15" fill="#1E293B" stroke="#334155" />
+    <text x="183" y="183" fill="#E2E8F0">Video &amp; PiP</text>
+
+    <rect x="292" y="164" width="128" height="30" rx="15" fill="#1E293B" stroke="#334155" />
+    <text x="309" y="183" fill="#E2E8F0">Screen View</text>
+
+    <rect x="428" y="164" width="132" height="30" rx="15" fill="#134E4A" stroke="#0F766E" />
+    <text x="444" y="183" fill="#5EEAD4">Touch Consent</text>
+  </g>
+
+  <text x="44" y="232" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12.5" fill="#64748B">
+    One unified Android APK · React Native + Kotlin + WebRTC + Socket.IO + Firebase + TURN
+  </text>
+
+  <!-- Right animated phone-to-phone workflow diagram -->
+  <g class="floatSlow">
+    <!-- Helper Phone -->
+    <rect x="616" y="64" width="84" height="150" rx="14" fill="#111827" stroke="#3B82F6" stroke-width="2" />
+    <rect x="624" y="78" width="68" height="114" rx="8" fill="#1E293B" />
+    <rect x="646" y="69" width="24" height="4" rx="2" fill="#334155" />
+    <circle cx="658" cy="116" r="14" fill="#1D4ED8" opacity="0.3" />
+    <circle cx="658" cy="116" r="8" fill="#60A5FA" />
+    <rect x="634" y="142" width="48" height="6" rx="3" fill="#475569" />
+    <rect x="640" y="154" width="36" height="6" rx="3" fill="#334155" />
+    <rect x="636" y="170" width="44" height="14" rx="7" fill="#2563EB" />
+    <text x="658" y="206" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#93C5FD">Helper</text>
+
+    <!-- Animated Signal Bridge -->
+    <line x1="704" y1="138" x2="824" y2="138" stroke="url(#accentGrad)" stroke-width="2.5" class="flow" />
+    <circle cx="764" cy="138" r="18" fill="#0F766E" class="pulse" />
+    <circle cx="764" cy="138" r="12" fill="#111827" stroke="#2DD4BF" stroke-width="2" />
+    <path d="M759 138 l3 3 l7 -7" fill="none" stroke="#4ADE80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+
+    <!-- Recipient Phone -->
+    <rect x="828" y="64" width="84" height="150" rx="14" fill="#111827" stroke="#2DD4BF" stroke-width="2" />
+    <rect x="836" y="78" width="68" height="114" rx="8" fill="#1E293B" />
+    <rect x="858" y="69" width="24" height="4" rx="2" fill="#334155" />
+    <rect x="844" y="88" width="52" height="16" rx="6" fill="#064E3B" />
+    <text x="870" y="99" text-anchor="middle" font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#4ADE80">LIVE SHARE</text>
+    <rect x="844" y="112" width="52" height="36" rx="6" fill="#0F172A" stroke="#334155" />
+    <circle cx="870" cy="130" r="7" fill="#2DD4BF" opacity="0.35" />
+    <circle cx="870" cy="130" r="3" fill="#2DD4BF" />
+    <rect x="846" y="168" width="48" height="16" rx="8" fill="#DC2626" />
+    <text x="870" y="206" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#5EEAD4">Dad's Phone</text>
+  </g>
+</svg>
