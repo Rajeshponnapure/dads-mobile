@@ -12,14 +12,8 @@ const EnvSchema = z.object({
     .string()
     .transform((v) => v === 'true')
     .default('false'),
-  PAIRING_HASH_SECRET: z
-    .string()
-    .min(16)
-    .default('dev-only-pairing-hash-secret-change-in-prod'),
-  SESSION_TOKEN_SECRET: z
-    .string()
-    .min(16)
-    .default('dev-only-session-token-secret-change-in-prod'),
+  PAIRING_HASH_SECRET: z.string().min(16).default('dev-only-pairing-hash-secret-change-in-prod'),
+  SESSION_TOKEN_SECRET: z.string().min(16).default('dev-only-session-token-secret-change-in-prod'),
   STUN_URLS: z.string().default('stun:stun.l.google.com:19302'),
   TURN_URLS: z.string().default(''),
   TURN_STATIC_AUTH_SECRET: z.string().default(''),

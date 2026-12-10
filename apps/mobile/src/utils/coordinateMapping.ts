@@ -10,7 +10,8 @@ export function mapTouchToNormalizedScreen(
   remoteW: number,
   remoteH: number,
 ): { x: number; y: number } | null {
-  if (containerW <= 0 || containerH <= 0 || remoteW <= 0 || remoteH <= 0) return null;
+  if (containerW <= 0 || containerH <= 0 || remoteW <= 0 || remoteH <= 0)
+    return null;
   const containerAspect = containerW / containerH;
   const videoAspect = remoteW / remoteH;
 

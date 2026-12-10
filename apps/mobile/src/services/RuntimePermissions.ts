@@ -2,7 +2,11 @@ import { PermissionsAndroid, Platform } from 'react-native';
 
 export type PermissionOutcome = 'GRANTED' | 'DENIED' | 'NEVER_ASK_AGAIN';
 
-async function requestSingle(permission: Parameters<typeof PermissionsAndroid.request>[0], title: string, message: string): Promise<PermissionOutcome> {
+async function requestSingle(
+  permission: Parameters<typeof PermissionsAndroid.request>[0],
+  title: string,
+  message: string,
+): Promise<PermissionOutcome> {
   if (Platform.OS !== 'android') return 'GRANTED';
   const already = await PermissionsAndroid.check(permission).catch(() => false);
   if (already) return 'GRANTED';
@@ -17,10 +21,11 @@ async function requestSingle(permission: Parameters<typeof PermissionsAndroid.re
         buttonNegative: 'Not Now',
       });
       if (result === PermissionsAndroid.RESULTS.GRANTED) return 'GRANTED';
-      if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'NEVER_ASK_AGAIN';
+      if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN)
+        return 'NEVER_ASK_AGAIN';
       return 'DENIED';
     } catch {
-      await new Promise<void>((r) => setTimeout(r, 350));
+      await new Promise<void>(r => setTimeout(r, 350));
     }
   }
   return 'DENIED';
@@ -30,15 +35,23 @@ export async function checkPermissionStatus() {
   if (Platform.OS !== 'android') {
     return { mic: true, camera: true, notifications: true, bluetooth: true };
   }
-  const mic = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-  const camera = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA);
+  const mic = await PermissionsAndroid.check(
+    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+  );
+  const camera = await PermissionsAndroid.check(
+    PermissionsAndroid.PERMISSIONS.CAMERA,
+  );
   const notifications =
     Platform.Version >= 33
-      ? await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)
+      ? await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        )
       : true;
   const bluetooth =
     Platform.Version >= 31
-      ? await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT)
+      ? await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+        )
       : true;
   return { mic, camera, notifications, bluetooth };
 }

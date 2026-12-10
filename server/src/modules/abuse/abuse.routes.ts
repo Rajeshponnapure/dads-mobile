@@ -6,7 +6,11 @@ import type { RouteDeps } from '../users/users-devices.routes.js';
 export async function registerAbuseRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
   const { store, audit, signaling, authenticate } = deps;
 
-  async function terminatePeerInteractions(userId: string, peerId: string, reason: string): Promise<void> {
+  async function terminatePeerInteractions(
+    userId: string,
+    peerId: string,
+    reason: string,
+  ): Promise<void> {
     const now = new Date().toISOString();
     const rel = await store.findActiveRelationship(userId, peerId);
     if (rel) {
@@ -36,24 +40,28 @@ export async function registerAbuseRoutes(app: FastifyInstance, deps: RouteDeps)
     }
   }
 
-  app.post('/v1/blocks/:targetUserId', { preHandler: authenticate as never }, async (req, reply) => {
-    const uid = req.authUser!.uid;
-    const { targetUserId } = req.params as { targetUserId: string };
-    if (targetUserId === uid) {
-      return reply.code(400).send({ error: 'INVALID_TARGET', message: 'Cannot block yourself' });
-    }
+  app.post(
+    '/v1/blocks/:targetUserId',
+    { preHandler: authenticate as never },
+    async (req, reply) => {
+      const uid = req.authUser!.uid;
+      const { targetUserId } = req.params as { targetUserId: string };
+      if (targetUserId === uid) {
+        return reply.code(400).send({ error: 'INVALID_TARGET', message: 'Cannot block yourself' });
+      }
 
-    await store.saveBlock({
-      blockId: `blk_${randomUUID()}`,
-      blockerId: uid,
-      blockedUserId: targetUserId,
-      createdAt: new Date().toISOString(),
-    });
-    await terminatePeerInteractions(uid, targetUserId, 'USER_BLOCKED');
-    await audit.record({ actorId: uid, eventType: 'USER_BLOCKED', metadata: { targetUserId } });
+      await store.saveBlock({
+        blockId: `blk_${randomUUID()}`,
+        blockerId: uid,
+        blockedUserId: targetUserId,
+        createdAt: new Date().toISOString(),
+      });
+      await terminatePeerInteractions(uid, targetUserId, 'USER_BLOCKED');
+      await audit.record({ actorId: uid, eventType: 'USER_BLOCKED', metadata: { targetUserId } });
 
-    return { blocked: true, targetUserId };
-  });
+      return { blocked: true, targetUserId };
+    },
+  );
 
   app.delete('/v1/blocks/:targetUserId', { preHandler: authenticate as never }, async (req) => {
     const uid = req.authUser!.uid;

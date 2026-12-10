@@ -36,9 +36,9 @@ export class SignalingClient {
     let forceNextRefresh = false;
     const s = io(signalingUrl, {
       transports: ['websocket', 'polling'],
-      auth: (cb) => {
+      auth: cb => {
         getToken(forceNextRefresh)
-          .then((freshToken) => {
+          .then(freshToken => {
             forceNextRefresh = false;
             cb({ token: freshToken ?? '', deviceId });
           })
@@ -55,32 +55,32 @@ export class SignalingClient {
       forceNextRefresh = false;
       handlers.onConnect?.();
     });
-    s.on('disconnect', (r) => handlers.onDisconnect?.(r));
-    s.on('connect_error', (err) => {
+    s.on('disconnect', r => handlers.onDisconnect?.(r));
+    s.on('connect_error', err => {
       forceNextRefresh = true;
       handlers.onConnectError?.(err?.message ?? 'CONNECT_ERROR');
     });
-    s.io.on('reconnect_attempt', (attempt) => {
+    s.io.on('reconnect_attempt', attempt => {
       handlers.onReconnectAttempt?.(attempt);
     });
-    s.on('call:invite', (p) => handlers.onCallInvite?.(p));
-    s.on('call:accept', (p) => handlers.onCallAccept?.(p));
-    s.on('call:reject', (p) => handlers.onCallReject?.(p));
-    s.on('call:end', (p) => handlers.onCallEnd?.(p));
-    s.on('rtc:offer', (p) => handlers.onRtcOffer?.(p));
-    s.on('rtc:answer', (p) => handlers.onRtcAnswer?.(p));
-    s.on('rtc:ice-candidate', (p) => handlers.onRtcIceCandidate?.(p));
-    s.on('rtc:media-meta', (p) => handlers.onRtcMediaMeta?.(p));
-    s.on('presence:update', (p) => handlers.onPresenceUpdate?.(p));
-    s.on('remote:request', (p) => handlers.onRemoteRequest?.(p));
-    s.on('remote:decision', (p) => handlers.onRemoteDecision?.(p));
-    s.on('consent:grant', (p) => handlers.onConsentGrant?.(p));
-    s.on('consent:revoke', (p) => handlers.onConsentRevoke?.(p));
-    s.on('session:stop', (p) => handlers.onSessionStop?.(p));
-    s.on('pairing:invitation', (p) => handlers.onPairingInvitation?.(p));
-    s.on('pairing:accepted', (p) => handlers.onPairingAccepted?.(p));
-    s.on('pairing:cancelled', (p) => handlers.onPairingCancelled?.(p));
-    s.on('device:revoked', (p) => handlers.onDeviceRevoked?.(p));
+    s.on('call:invite', p => handlers.onCallInvite?.(p));
+    s.on('call:accept', p => handlers.onCallAccept?.(p));
+    s.on('call:reject', p => handlers.onCallReject?.(p));
+    s.on('call:end', p => handlers.onCallEnd?.(p));
+    s.on('rtc:offer', p => handlers.onRtcOffer?.(p));
+    s.on('rtc:answer', p => handlers.onRtcAnswer?.(p));
+    s.on('rtc:ice-candidate', p => handlers.onRtcIceCandidate?.(p));
+    s.on('rtc:media-meta', p => handlers.onRtcMediaMeta?.(p));
+    s.on('presence:update', p => handlers.onPresenceUpdate?.(p));
+    s.on('remote:request', p => handlers.onRemoteRequest?.(p));
+    s.on('remote:decision', p => handlers.onRemoteDecision?.(p));
+    s.on('consent:grant', p => handlers.onConsentGrant?.(p));
+    s.on('consent:revoke', p => handlers.onConsentRevoke?.(p));
+    s.on('session:stop', p => handlers.onSessionStop?.(p));
+    s.on('pairing:invitation', p => handlers.onPairingInvitation?.(p));
+    s.on('pairing:accepted', p => handlers.onPairingAccepted?.(p));
+    s.on('pairing:cancelled', p => handlers.onPairingCancelled?.(p));
+    s.on('device:revoked', p => handlers.onDeviceRevoked?.(p));
 
     this.socket = s;
   }

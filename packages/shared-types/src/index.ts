@@ -292,11 +292,7 @@ export interface TurnIceServerConfig {
 }
 
 export type AbuseCategory =
-  | 'HARASSMENT'
-  | 'SCAM_IMPERSONATION'
-  | 'UNWANTED_REQUESTS'
-  | 'MALICIOUS_CONTROL'
-  | 'OTHER';
+  'HARASSMENT' | 'SCAM_IMPERSONATION' | 'UNWANTED_REQUESTS' | 'MALICIOUS_CONTROL' | 'OTHER';
 
 export interface AbuseReport {
   reportId: string;

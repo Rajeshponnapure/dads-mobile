@@ -16,7 +16,10 @@ export interface RouteDeps {
   authenticate: (req: never, reply: never) => Promise<void>;
 }
 
-export async function registerUserDeviceRoutes(app: FastifyInstance, deps: RouteDeps): Promise<void> {
+export async function registerUserDeviceRoutes(
+  app: FastifyInstance,
+  deps: RouteDeps,
+): Promise<void> {
   const { store, audit, verifier, env, signaling, authenticate } = deps;
 
   app.get('/v1/users/me', { preHandler: authenticate as never }, async (req) => {
@@ -61,7 +64,9 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
   app.get('/v1/users/search', { preHandler: authenticate as never }, async (req, reply) => {
     const query = (req.query as { q?: string }).q ?? '';
     if (query.trim().length < 2 || query.trim().length > 64) {
-      return reply.code(400).send({ error: 'VALIDATION_ERROR', message: 'Query must be 2-64 chars' });
+      return reply
+        .code(400)
+        .send({ error: 'VALIDATION_ERROR', message: 'Query must be 2-64 chars' });
     }
     const uid = req.authUser!.uid;
     const matches = await store.searchDiscoverableUsers(query, uid);
@@ -122,7 +127,9 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     if (!existing && activeDevices.length >= env.MAX_DEVICES_PER_USER) {
       // Automatically retire oldest inactive device(s) matching oldest lastSeenAt so legitimate phone logins
       // are never deadlocked on home screen (CON-001 / CON-003).
-      const sortedOldest = [...activeDevices].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt));
+      const sortedOldest = [...activeDevices].sort((a, b) =>
+        a.lastSeenAt.localeCompare(b.lastSeenAt),
+      );
       const toRetireCount = activeDevices.length - env.MAX_DEVICES_PER_USER + 1;
       const retireNow = new Date().toISOString();
       for (const stale of sortedOldest.slice(0, toRetireCount)) {
@@ -197,34 +204,44 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
           endedAt: now,
           terminationReason: 'DEVICE_REVOKED',
         });
-        signaling.emitToUser(s.requesterId, 'session:stop', { sessionId: s.sessionId, reason: 'DEVICE_REVOKED' });
-        signaling.emitToUser(s.targetUserId, 'session:stop', { sessionId: s.sessionId, reason: 'DEVICE_REVOKED' });
+        signaling.emitToUser(s.requesterId, 'session:stop', {
+          sessionId: s.sessionId,
+          reason: 'DEVICE_REVOKED',
+        });
+        signaling.emitToUser(s.targetUserId, 'session:stop', {
+          sessionId: s.sessionId,
+          reason: 'DEVICE_REVOKED',
+        });
       }
     }
   }
 
-  app.post('/v1/devices/:deviceId/revoke', { preHandler: authenticate as never }, async (req, reply) => {
-    const uid = req.authUser!.uid;
-    const { deviceId } = req.params as { deviceId: string };
-    const device = await store.getDevice(uid, deviceId);
-    if (!device) {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Device not found' });
-    }
-    const now = new Date().toISOString();
-    if (!device.revokedAt) {
-      await store.saveDevice({ ...device, revokedAt: now, pushToken: null });
-    }
+  app.post(
+    '/v1/devices/:deviceId/revoke',
+    { preHandler: authenticate as never },
+    async (req, reply) => {
+      const uid = req.authUser!.uid;
+      const { deviceId } = req.params as { deviceId: string };
+      const device = await store.getDevice(uid, deviceId);
+      if (!device) {
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Device not found' });
+      }
+      const now = new Date().toISOString();
+      if (!device.revokedAt) {
+        await store.saveDevice({ ...device, revokedAt: now, pushToken: null });
+      }
 
-    await terminateDeviceAccess(uid, deviceId, now);
+      await terminateDeviceAccess(uid, deviceId, now);
 
-    await audit.record({
-      actorId: uid,
-      deviceId,
-      eventType: 'DEVICE_REVOKED',
-    });
+      await audit.record({
+        actorId: uid,
+        deviceId,
+        eventType: 'DEVICE_REVOKED',
+      });
 
-    return { revoked: true, deviceId };
-  });
+      return { revoked: true, deviceId };
+    },
+  );
 
   app.delete('/v1/devices/:deviceId', { preHandler: authenticate as never }, async (req, reply) => {
     const uid = req.authUser!.uid;
@@ -263,7 +280,12 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
     const now = new Date().toISOString();
     const activeCalls = await store.listActiveCallsForUser(uid);
     for (const c of activeCalls) {
-      await store.saveCall({ ...c, state: 'ENDED', endedAt: now, terminationReason: 'ACCOUNT_DELETED' });
+      await store.saveCall({
+        ...c,
+        state: 'ENDED',
+        endedAt: now,
+        terminationReason: 'ACCOUNT_DELETED',
+      });
       const peerId = c.callerId === uid ? c.calleeId : c.callerId;
       signaling.emitToUser(peerId, 'call:ended', { callId: c.callId, reason: 'ACCOUNT_DELETED' });
     }
@@ -278,7 +300,10 @@ export async function registerUserDeviceRoutes(app: FastifyInstance, deps: Route
         terminationReason: 'ACCOUNT_DELETED',
       });
       const peerId = s.requesterId === uid ? s.targetUserId : s.requesterId;
-      signaling.emitToUser(peerId, 'session:stop', { sessionId: s.sessionId, reason: 'ACCOUNT_DELETED' });
+      signaling.emitToUser(peerId, 'session:stop', {
+        sessionId: s.sessionId,
+        reason: 'ACCOUNT_DELETED',
+      });
     }
 
     await store.deleteUserAccountData(uid);

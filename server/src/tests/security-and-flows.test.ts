@@ -11,9 +11,18 @@ class TestAuthVerifier implements AuthVerifier {
   public revokedUids = new Set<string>();
   public deletedUids = new Set<string>();
   public tokens = new Map<string, VerifiedIdentity>([
-    ['tok_alice', { uid: 'user_alice', email: 'alice@example.com', authTime: Math.floor(Date.now() / 1000) }],
-    ['tok_bob', { uid: 'user_bob', email: 'bob@example.com', authTime: Math.floor(Date.now() / 1000) }],
-    ['tok_eve', { uid: 'user_eve', email: 'eve@example.com', authTime: Math.floor(Date.now() / 1000) }],
+    [
+      'tok_alice',
+      { uid: 'user_alice', email: 'alice@example.com', authTime: Math.floor(Date.now() / 1000) },
+    ],
+    [
+      'tok_bob',
+      { uid: 'user_bob', email: 'bob@example.com', authTime: Math.floor(Date.now() / 1000) },
+    ],
+    [
+      'tok_eve',
+      { uid: 'user_eve', email: 'eve@example.com', authTime: Math.floor(Date.now() / 1000) },
+    ],
   ]);
 
   async verifyIdToken(token: string): Promise<VerifiedIdentity> {
@@ -100,14 +109,27 @@ test('End-to-end Pairing, Voice Call, Consent Isolation, Escalation Rejection & 
   const { app, store, notifications, env } = await createTestHarness();
 
   // 1. Register Alice & Bob profiles and devices
-  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_alice' } });
-  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_bob' } });
+  await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
 
   const devA = await app.inject({
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { deviceId: 'dev_alice_1', deviceName: 'Alice Phone', pushToken: 'fcm_a', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_alice_1',
+      deviceName: 'Alice Phone',
+      pushToken: 'fcm_a',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   assert.equal(devA.statusCode, 201);
 
@@ -115,7 +137,12 @@ test('End-to-end Pairing, Voice Call, Consent Isolation, Escalation Rejection & 
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_bob' },
-    payload: { deviceId: 'dev_bob_1', deviceName: 'Father Redmi', pushToken: 'fcm_b', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_bob_1',
+      deviceName: 'Father Redmi',
+      pushToken: 'fcm_b',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   assert.equal(devB.statusCode, 201);
 
@@ -256,7 +283,12 @@ test('End-to-end Pairing, Voice Call, Consent Isolation, Escalation Rejection & 
     method: 'POST',
     url: `/v1/sessions/${session.sessionId}/consents`,
     headers: { authorization: 'Bearer tok_bob' },
-    payload: { capability: 'screen_share', action: 'GRANT', deviceId: 'dev_bob_1', nonce: 'nonce_1234567890abcdef' },
+    payload: {
+      capability: 'screen_share',
+      action: 'GRANT',
+      deviceId: 'dev_bob_1',
+      nonce: 'nonce_1234567890abcdef',
+    },
   });
   assert.equal(grantScreen.statusCode, 200);
   assert.deepEqual(grantScreen.json().session.activeCapabilities, ['screen_share']);
@@ -281,7 +313,8 @@ test('TURN service supports managed TURN username/credential configuration', () 
   const env = loadEnv({
     NODE_ENV: 'test',
     STUN_URLS: 'stun:stun.relay.metered.ca:80',
-    TURN_URLS: 'turn:standard.relay.metered.ca:80,turns:standard.relay.metered.ca:443?transport=tcp',
+    TURN_URLS:
+      'turn:standard.relay.metered.ca:80,turns:standard.relay.metered.ca:443?transport=tcp',
     TURN_USERNAME: 'test_turn_user',
     TURN_CREDENTIAL: 'test_turn_pass',
   });
@@ -296,8 +329,16 @@ test('TURN service supports managed TURN username/credential configuration', () 
 test('BUG-006/008/009/012: History enrichment, pending request & active session recovery, stale ring expiry, and device revocation termination', async () => {
   const { app, store, verifier, notifications } = await createTestHarness();
 
-  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_alice' } });
-  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_bob' } });
+  await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
   await app.inject({
     method: 'PUT',
     url: '/v1/users/me',
@@ -309,13 +350,23 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { deviceId: 'dev_alice_2', deviceName: 'Alice Pixel', pushToken: 'fcm_a2', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_alice_2',
+      deviceName: 'Alice Pixel',
+      pushToken: 'fcm_a2',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   await app.inject({
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_bob' },
-    payload: { deviceId: 'dev_bob_2', deviceName: 'Dad Redmi', pushToken: 'fcm_b2', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_bob_2',
+      deviceName: 'Dad Redmi',
+      pushToken: 'fcm_b2',
+      capabilityProfile: sampleCapabilities,
+    },
   });
 
   // Pair via one-time code
@@ -354,7 +405,12 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
     method: 'POST',
     url: '/v1/calls',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { calleeId: 'user_bob', callerDeviceId: 'dev_alice_2', callType: 'video', idempotencyKey: 'idem_vid_1' },
+    payload: {
+      calleeId: 'user_bob',
+      callerDeviceId: 'dev_alice_2',
+      callType: 'video',
+      idempotencyKey: 'idem_vid_1',
+    },
   });
   assert.equal(videoCallRes.statusCode, 201);
   const videoCall = videoCallRes.json().call;
@@ -463,7 +519,10 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
   assert.equal((await store.getDevice('user_bob', 'dev_bob_2'))?.pushToken, null);
   assert.equal((await store.getCall(videoCall.callId))?.state, 'ENDED');
   assert.equal((await store.getCall(videoCall.callId))?.terminationReason, 'DEVICE_REVOKED');
-  assert.equal((await store.getRemoteSession(activeSessRes.json().sessions[0].sessionId))?.status, 'REVOKED');
+  assert.equal(
+    (await store.getRemoteSession(activeSessRes.json().sessions[0].sessionId))?.status,
+    'REVOKED',
+  );
 
   const blockedAfterRevoke = await app.inject({
     method: 'GET',
@@ -478,7 +537,12 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_bob', 'x-device-id': 'dev_bob_2' },
-    payload: { deviceId: 'dev_bob_2', deviceName: 'Dad Redmi', pushToken: 'fcm_b2_new', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_bob_2',
+      deviceName: 'Dad Redmi',
+      pushToken: 'fcm_b2_new',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   assert.equal(reregOldTok.statusCode, 403);
   assert.equal(reregOldTok.json().error, 'DEVICE_REVOKED');
@@ -493,7 +557,12 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_bob_fresh', 'x-device-id': 'dev_bob_2' },
-    payload: { deviceId: 'dev_bob_2', deviceName: 'Dad Redmi', pushToken: 'fcm_b2_new', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_bob_2',
+      deviceName: 'Dad Redmi',
+      pushToken: 'fcm_b2_new',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   assert.equal(reactivateRes.statusCode, 200);
   assert.equal(reactivateRes.json().device.revokedAt, null);
@@ -514,8 +583,16 @@ test('BUG-006/008/009/012: History enrichment, pending request & active session 
 test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + deduplication + approve, cancel, and MAX_DEVICES auto-prune', async () => {
   const { app, store, verifier, notifications } = await createTestHarness();
 
-  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_alice' } });
-  await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: 'Bearer tok_bob' } });
+  await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
+  await app.inject({
+    method: 'GET',
+    url: '/v1/users/me',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
   await app.inject({
     method: 'PUT',
     url: '/v1/users/me',
@@ -548,7 +625,12 @@ test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + dedupl
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_bob' },
-    payload: { deviceId: 'dev_bob_stable', deviceName: 'Dad Current', pushToken: 'fcm_bob_cur', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_bob_stable',
+      deviceName: 'Dad Current',
+      pushToken: 'fcm_bob_cur',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   assert.equal(regSixth.statusCode, 201);
 
@@ -557,24 +639,44 @@ test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + dedupl
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_bob' },
-    payload: { deviceId: 'dev_bob_stable_v2', deviceName: 'Dad Current', pushToken: 'fcm_bob_cur', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_bob_stable_v2',
+      deviceName: 'Dad Current',
+      pushToken: 'fcm_bob_cur',
+      capabilityProfile: sampleCapabilities,
+    },
   });
   assert.equal(regSamePhoneReinstall.statusCode, 201);
-  const afterDedupDevs = await app.inject({ method: 'GET', url: '/v1/devices', headers: { authorization: 'Bearer tok_bob' } });
+  const afterDedupDevs = await app.inject({
+    method: 'GET',
+    url: '/v1/devices',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
   const matchingCur = (afterDedupDevs.json().devices as Array<{ deviceId: string }>).filter((d) =>
     d.deviceId.startsWith('dev_bob_stable'),
   );
   assert.equal(matchingCur.length, 1);
 
-  const bobDevsRes = await app.inject({ method: 'GET', url: '/v1/devices', headers: { authorization: 'Bearer tok_bob' } });
-  const bobActiveDevs = (bobDevsRes.json().devices as Array<{ revokedAt: string | null }>).filter((d) => d.revokedAt === null);
+  const bobDevsRes = await app.inject({
+    method: 'GET',
+    url: '/v1/devices',
+    headers: { authorization: 'Bearer tok_bob' },
+  });
+  const bobActiveDevs = (bobDevsRes.json().devices as Array<{ revokedAt: string | null }>).filter(
+    (d) => d.revokedAt === null,
+  );
   assert.equal(bobActiveDevs.length, 5);
 
   await app.inject({
     method: 'POST',
     url: '/v1/devices/register',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { deviceId: 'dev_alice_stable', deviceName: 'Alice Current', pushToken: 'fcm_alice_cur', capabilityProfile: sampleCapabilities },
+    payload: {
+      deviceId: 'dev_alice_stable',
+      deviceName: 'Alice Current',
+      pushToken: 'fcm_alice_cur',
+      capabilityProfile: sampleCapabilities,
+    },
   });
 
   // Search works with leading '@' and displayName/partial handle
@@ -591,7 +693,11 @@ test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + dedupl
     method: 'POST',
     url: '/v1/pairing/invitations',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { issuerDeviceId: 'dev_alice_stable', targetUserId: 'user_bob', mode: 'DIRECT_INVITE' },
+    payload: {
+      issuerDeviceId: 'dev_alice_stable',
+      targetUserId: 'user_bob',
+      mode: 'DIRECT_INVITE',
+    },
   });
   assert.equal(inv1.statusCode, 201);
   assert.ok(notifications.dispatched.some((d) => d.payload.type === 'PAIRING_INVITATION'));
@@ -600,7 +706,11 @@ test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + dedupl
     method: 'POST',
     url: '/v1/pairing/invitations',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { issuerDeviceId: 'dev_alice_stable', targetUserId: 'user_bob', mode: 'DIRECT_INVITE' },
+    payload: {
+      issuerDeviceId: 'dev_alice_stable',
+      targetUserId: 'user_bob',
+      mode: 'DIRECT_INVITE',
+    },
   });
   assert.equal(invDup.statusCode, 200);
   assert.equal(invDup.json().invitation.invitationId, inv1.json().invitation.invitationId);
@@ -627,20 +737,40 @@ test('INV-001/002/003 & CON-001: Discoverable search, direct invite FCM + dedupl
     method: 'POST',
     url: '/v1/pairing/invitations',
     headers: { authorization: 'Bearer tok_alice' },
-    payload: { issuerDeviceId: 'dev_alice_stable', targetUserId: 'user_bob', mode: 'DIRECT_INVITE' },
+    payload: {
+      issuerDeviceId: 'dev_alice_stable',
+      targetUserId: 'user_bob',
+      mode: 'DIRECT_INVITE',
+    },
   });
   assert.equal(invAfterPaired.statusCode, 409);
 
   // Verify audit, blocks CRUD, and full account deletion (database wipe + Auth user removal)
-  const auditRes = await app.inject({ method: 'GET', url: '/v1/audit/me', headers: { authorization: 'Bearer tok_alice' } });
+  const auditRes = await app.inject({
+    method: 'GET',
+    url: '/v1/audit/me',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
   assert.equal(auditRes.statusCode, 200);
   assert.ok(auditRes.json().events.length > 0);
 
-  const blockEve = await app.inject({ method: 'POST', url: '/v1/blocks/user_eve', headers: { authorization: 'Bearer tok_alice' } });
+  const blockEve = await app.inject({
+    method: 'POST',
+    url: '/v1/blocks/user_eve',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
   assert.equal(blockEve.statusCode, 200);
-  const blocksList = await app.inject({ method: 'GET', url: '/v1/blocks', headers: { authorization: 'Bearer tok_alice' } });
+  const blocksList = await app.inject({
+    method: 'GET',
+    url: '/v1/blocks',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
   assert.equal(blocksList.json().blocks.length, 1);
-  const unblockEve = await app.inject({ method: 'DELETE', url: '/v1/blocks/user_eve', headers: { authorization: 'Bearer tok_alice' } });
+  const unblockEve = await app.inject({
+    method: 'DELETE',
+    url: '/v1/blocks/user_eve',
+    headers: { authorization: 'Bearer tok_alice' },
+  });
   assert.equal(unblockEve.statusCode, 200);
 
   const delAccount = await app.inject({

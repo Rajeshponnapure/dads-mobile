@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-const idString = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
+const idString = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[a-zA-Z0-9_-]+$/);
 
 export const CapabilityClassificationSchema = z.enum(['SUPPORTED', 'DEGRADED', 'UNSUPPORTED']);
 
@@ -68,10 +72,9 @@ export const CreatePairingInvitationSchema = z
     mode: z.enum(['DIRECT_INVITE', 'ONE_TIME_CODE']),
   })
   .strict()
-  .refine(
-    (data) => (data.mode === 'DIRECT_INVITE' ? Boolean(data.targetUserId) : true),
-    { message: 'targetUserId is required for DIRECT_INVITE' },
-  );
+  .refine((data) => (data.mode === 'DIRECT_INVITE' ? Boolean(data.targetUserId) : true), {
+    message: 'targetUserId is required for DIRECT_INVITE',
+  });
 
 export const RedeemPairingCodeSchema = z
   .object({

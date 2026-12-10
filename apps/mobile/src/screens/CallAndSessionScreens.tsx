@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { RTCView, type MediaStream } from 'react-native-webrtc';
-import { AppButton, Avatar, Card, ScreenContainer, StatusBadge, useTheme } from '../components/UI';
+import {
+  AppButton,
+  Avatar,
+  Card,
+  ScreenContainer,
+  StatusBadge,
+  useTheme,
+} from '../components/UI';
 import { useAppStore } from '../state/useAppStore';
 import type { AudioRoute } from '../native/NativeModules';
 
@@ -43,31 +50,38 @@ export function CallScreen({
   onOpenRemoteViewer: () => void;
 }) {
   const theme = useTheme();
-  const user = useAppStore((s) => s.user);
-  const activeCall = useAppStore((s) => s.activeCall);
-  const peerDisplayName = useAppStore((s) => s.incomingCallCallerName) ?? 'Trusted Contact';
-  const isMuted = useAppStore((s) => s.isMuted);
-  const isCameraOn = useAppStore((s) => s.isCameraOn);
-  const remoteVideoKind = useAppStore((s) => s.remoteVideoKind);
-  const audioRoute = useAppStore((s) => s.audioRoute);
-  const availableRoutes = useAppStore((s) => s.availableAudioRoutes);
-  const connectionState = useAppStore((s) => s.connectionState);
-  const telemetry = useAppStore((s) => s.telemetry);
-  const pendingRequest = useAppStore((s) => s.pendingRemoteRequest);
-  const activeSession = useAppStore((s) => s.activeSession);
+  const user = useAppStore(s => s.user);
+  const activeCall = useAppStore(s => s.activeCall);
+  const peerDisplayName =
+    useAppStore(s => s.incomingCallCallerName) ?? 'Trusted Contact';
+  const isMuted = useAppStore(s => s.isMuted);
+  const isCameraOn = useAppStore(s => s.isCameraOn);
+  const remoteVideoKind = useAppStore(s => s.remoteVideoKind);
+  const audioRoute = useAppStore(s => s.audioRoute);
+  const availableRoutes = useAppStore(s => s.availableAudioRoutes);
+  const connectionState = useAppStore(s => s.connectionState);
+  const telemetry = useAppStore(s => s.telemetry);
+  const pendingRequest = useAppStore(s => s.pendingRemoteRequest);
+  const activeSession = useAppStore(s => s.activeSession);
 
   const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
-    if (!activeCall || activeCall.state === 'RINGING' || activeCall.endedAt !== null) {
+    if (
+      !activeCall ||
+      activeCall.state === 'RINGING' ||
+      activeCall.endedAt !== null
+    ) {
       setElapsedSec(0);
       return;
     }
-    const timer = setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
+    const timer = setInterval(() => setElapsedSec(prev => prev + 1), 1000);
     return () => clearInterval(timer);
   }, [activeCall]);
 
-  const isCallee = Boolean(activeCall && user && activeCall.calleeId === user.userId);
+  const isCallee = Boolean(
+    activeCall && user && activeCall.calleeId === user.userId,
+  );
   const isRinging = Boolean(activeCall && activeCall.state === 'RINGING');
   const callTypeLabel =
     activeCall?.callType === 'video'
@@ -80,9 +94,12 @@ export function CallScreen({
     return (
       <ScreenContainer>
         <Card>
-          <Text style={[styles.heading, { color: theme.colors.text }]}>No Active Call</Text>
+          <Text style={[styles.heading, { color: theme.colors.text }]}>
+            No Active Call
+          </Text>
           <Text style={{ color: theme.colors.textSecondary }}>
-            Choose a contact from Home to start an audio call, video call, or remote assistance session.
+            Choose a contact from Home to start an audio call, video call, or
+            remote assistance session.
           </Text>
         </Card>
       </ScreenContainer>
@@ -95,7 +112,9 @@ export function CallScreen({
       {isRinging && isCallee && (
         <Card style={styles.centeredCard}>
           <Avatar name={peerDisplayName} size={78} />
-          <Text style={[styles.heading, { color: theme.colors.text }]}>{peerDisplayName}</Text>
+          <Text style={[styles.heading, { color: theme.colors.text }]}>
+            {peerDisplayName}
+          </Text>
           <Text style={{ color: theme.colors.primary, fontWeight: '700' }}>
             Incoming {callTypeLabel}
           </Text>
@@ -104,8 +123,16 @@ export function CallScreen({
             tone="neutral"
           />
           <View style={styles.rowWrap}>
-            <AppButton title="Accept" variant="secondary" onPress={onAcceptCall} />
-            <AppButton title="Decline" variant="danger" onPress={onRejectCall} />
+            <AppButton
+              title="Accept"
+              variant="secondary"
+              onPress={onAcceptCall}
+            />
+            <AppButton
+              title="Decline"
+              variant="danger"
+              onPress={onRejectCall}
+            />
           </View>
         </Card>
       )}
@@ -114,40 +141,53 @@ export function CallScreen({
       {isRinging && !isCallee && (
         <Card style={styles.centeredCard}>
           <Avatar name={peerDisplayName} size={78} />
-          <Text style={[styles.heading, { color: theme.colors.text }]}>{peerDisplayName}</Text>
+          <Text style={[styles.heading, { color: theme.colors.text }]}>
+            {peerDisplayName}
+          </Text>
           <Text style={{ color: theme.colors.primary, fontWeight: '700' }}>
             Calling ({callTypeLabel})...
           </Text>
-          <Text style={{ color: theme.colors.textSecondary }}>Ringing on their device</Text>
+          <Text style={{ color: theme.colors.textSecondary }}>
+            Ringing on their device
+          </Text>
           <AppButton title="Cancel Call" variant="danger" onPress={onEndCall} />
         </Card>
       )}
 
       {/* Live Video Call Canvas */}
-      {activeCall && activeCall.endedAt === null && !isRinging && (isCameraOn || remoteVideoKind === 'camera') && (
-        <Card style={styles.videoCard}>
-          <View style={styles.videoStage}>
-            {remoteStream && remoteVideoKind === 'camera' ? (
-              <RTCView streamURL={remoteStream.toURL()} style={styles.remoteVideo} objectFit="cover" />
-            ) : (
-              <View style={styles.videoPlaceholder}>
-                <Avatar name={peerDisplayName} size={72} />
-                <Text style={styles.videoWaitingText}>Waiting for {peerDisplayName}'s camera</Text>
-              </View>
-            )}
-            {localCameraStream && isCameraOn && (
-              <View style={styles.localPip}>
+      {activeCall &&
+        activeCall.endedAt === null &&
+        !isRinging &&
+        (isCameraOn || remoteVideoKind === 'camera') && (
+          <Card style={styles.videoCard}>
+            <View style={styles.videoStage}>
+              {remoteStream && remoteVideoKind === 'camera' ? (
                 <RTCView
-                  streamURL={localCameraStream.toURL()}
-                  style={styles.localPipVideo}
+                  streamURL={remoteStream.toURL()}
+                  style={styles.remoteVideo}
                   objectFit="cover"
-                  mirror
                 />
-              </View>
-            )}
-          </View>
-        </Card>
-      )}
+              ) : (
+                <View style={styles.videoPlaceholder}>
+                  <Avatar name={peerDisplayName} size={72} />
+                  <Text style={styles.videoWaitingText}>
+                    Waiting for {peerDisplayName}'s camera
+                  </Text>
+                </View>
+              )}
+              {localCameraStream && isCameraOn && (
+                <View style={styles.localPip}>
+                  <RTCView
+                    streamURL={localCameraStream.toURL()}
+                    style={styles.localPipVideo}
+                    objectFit="cover"
+                    mirror
+                  />
+                </View>
+              )}
+            </View>
+          </Card>
+        )}
 
       {/* Active Call Controls */}
       {activeCall && activeCall.endedAt === null && !isRinging && (
@@ -155,9 +195,12 @@ export function CallScreen({
           <View style={styles.callHeader}>
             <Avatar name={peerDisplayName} size={48} />
             <View style={styles.flex}>
-              <Text style={[styles.heading, { color: theme.colors.text }]}>{peerDisplayName}</Text>
+              <Text style={[styles.heading, { color: theme.colors.text }]}>
+                {peerDisplayName}
+              </Text>
               <Text style={{ color: theme.colors.textSecondary }}>
-                {callTypeLabel} • {formatDuration(elapsedSec)} • {connectionState}
+                {callTypeLabel} • {formatDuration(elapsedSec)} •{' '}
+                {connectionState}
                 {telemetry
                   ? ` • ${telemetry.rttMs}ms${telemetry.audioInBytes > 0 && telemetry.audioOutBytes > 0 ? ' • 2-Way Audio' : ''}`
                   : ''}
@@ -179,12 +222,17 @@ export function CallScreen({
               onPress={onToggleCamera}
             />
             {isCameraOn && (
-              <AppButton title="Flip Camera" variant="outline" compact onPress={onSwitchCamera} />
+              <AppButton
+                title="Flip Camera"
+                variant="outline"
+                compact
+                onPress={onSwitchCamera}
+              />
             )}
           </View>
 
           <View style={styles.rowWrap}>
-            {availableRoutes.map((r) => (
+            {availableRoutes.map(r => (
               <AppButton
                 key={r}
                 title={r.toUpperCase()}
@@ -201,15 +249,30 @@ export function CallScreen({
 
       {/* SEC-AB-04: Incoming Remote Assistance Approval Card */}
       {pendingRequest && (
-        <Card style={{ ...styles.warningCard, borderColor: theme.colors.warning }}>
-          <Text style={[styles.heading, { color: theme.colors.warning }]}>Remote Assistance Request</Text>
+        <Card
+          style={{ ...styles.warningCard, borderColor: theme.colors.warning }}
+        >
+          <Text style={[styles.heading, { color: theme.colors.warning }]}>
+            Remote Assistance Request
+          </Text>
           <Text style={{ color: theme.colors.text }}>
             {pendingRequest.requesterDisplayName} is requesting:{' '}
-            <Text style={styles.bold}>{pendingRequest.requestedCapabilities.join(' + ')}</Text>
+            <Text style={styles.bold}>
+              {pendingRequest.requestedCapabilities.join(' + ')}
+            </Text>
           </Text>
-          <View style={[styles.scamNotice, { backgroundColor: theme.colors.errorSoft }]}>
-            <Text style={[styles.scamNoticeText, { color: theme.colors.error }]}>
-              Safety Notice: Only approve remote assistance from someone you trust. Never share banking screens or OTP codes. You can stop sharing at any time.
+          <View
+            style={[
+              styles.scamNotice,
+              { backgroundColor: theme.colors.errorSoft },
+            ]}
+          >
+            <Text
+              style={[styles.scamNoticeText, { color: theme.colors.error }]}
+            >
+              Safety Notice: Only approve remote assistance from someone you
+              trust. Never share banking screens or OTP codes. You can stop
+              sharing at any time.
             </Text>
           </View>
           <View style={styles.rowWrap}>
@@ -218,47 +281,70 @@ export function CallScreen({
               compact
               onPress={() => onApproveAssistance(['screen_share'])}
             />
-            {pendingRequest.requestedCapabilities.includes('remote_control') && (
+            {pendingRequest.requestedCapabilities.includes(
+              'remote_control',
+            ) && (
               <AppButton
                 title="Approve Screen + Control"
                 variant="secondary"
                 compact
-                onPress={() => onApproveAssistance(['screen_share', 'remote_control'])}
+                onPress={() =>
+                  onApproveAssistance(['screen_share', 'remote_control'])
+                }
               />
             )}
-            <AppButton title="Decline" variant="danger" compact onPress={onRejectAssistance} />
+            <AppButton
+              title="Decline"
+              variant="danger"
+              compact
+              onPress={onRejectAssistance}
+            />
           </View>
         </Card>
       )}
 
       {/* Request Remote Assistance or Open Dedicated Viewer */}
-      {activeCall && activeCall.endedAt === null && !isRinging && !activeSession && !pendingRequest && (
-        <Card>
-          <Text style={[styles.subheading, { color: theme.colors.text }]}>Remote Assistance</Text>
-          <Text style={{ color: theme.colors.textSecondary }}>
-            Need to view {peerDisplayName}'s phone screen or help tap through settings?
-          </Text>
-          <View style={styles.rowWrap}>
-            <AppButton
-              title="Request Screen View"
-              variant="outline"
-              compact
-              onPress={() => onRequestAssistance(['screen_share'])}
-            />
-            <AppButton
-              title="Request Screen + Gestures"
-              variant="outline"
-              compact
-              onPress={() => onRequestAssistance(['screen_share', 'remote_control'])}
-            />
-          </View>
-        </Card>
-      )}
+      {activeCall &&
+        activeCall.endedAt === null &&
+        !isRinging &&
+        !activeSession &&
+        !pendingRequest && (
+          <Card>
+            <Text style={[styles.subheading, { color: theme.colors.text }]}>
+              Remote Assistance
+            </Text>
+            <Text style={{ color: theme.colors.textSecondary }}>
+              Need to view {peerDisplayName}'s phone screen or help tap through
+              settings?
+            </Text>
+            <View style={styles.rowWrap}>
+              <AppButton
+                title="Request Screen View"
+                variant="outline"
+                compact
+                onPress={() => onRequestAssistance(['screen_share'])}
+              />
+              <AppButton
+                title="Request Screen + Gestures"
+                variant="outline"
+                compact
+                onPress={() =>
+                  onRequestAssistance(['screen_share', 'remote_control'])
+                }
+              />
+            </View>
+          </Card>
+        )}
 
       {activeSession && (
         <Card>
-          <Text style={[styles.subheading, { color: theme.colors.text }]}>Remote Assistance Session Active</Text>
-          <AppButton title="Open Remote Device Viewer & Controls" onPress={onOpenRemoteViewer} />
+          <Text style={[styles.subheading, { color: theme.colors.text }]}>
+            Remote Assistance Session Active
+          </Text>
+          <AppButton
+            title="Open Remote Device Viewer & Controls"
+            onPress={onOpenRemoteViewer}
+          />
         </Card>
       )}
     </ScreenContainer>

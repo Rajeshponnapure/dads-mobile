@@ -21,10 +21,24 @@ test('mapTouchToNormalizedScreen accounts for portrait video letterboxing inside
   const center = mapTouchToNormalizedScreen(200, 200, 400, 400, 1080, 2160);
   expect(center).toEqual({ x: 0.5, y: 0.5 });
 
-  const leftEdgeOfVideo = mapTouchToNormalizedScreen(100, 0, 400, 400, 1080, 2160);
+  const leftEdgeOfVideo = mapTouchToNormalizedScreen(
+    100,
+    0,
+    400,
+    400,
+    1080,
+    2160,
+  );
   expect(leftEdgeOfVideo).toEqual({ x: 0, y: 0 });
 
-  const rightEdgeOfVideo = mapTouchToNormalizedScreen(300, 400, 400, 400, 1080, 2160);
+  const rightEdgeOfVideo = mapTouchToNormalizedScreen(
+    300,
+    400,
+    400,
+    400,
+    1080,
+    2160,
+  );
   expect(rightEdgeOfVideo).toEqual({ x: 1, y: 1 });
 });
 

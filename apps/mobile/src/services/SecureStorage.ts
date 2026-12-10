@@ -7,7 +7,10 @@ const SERVICE_ID = 'com.remoteassist.auth.keystore';
  * SEC-IA-03: Stores device identity & session metadata in Android Keystore-backed Keychain.
  * Never logs or exposes raw secrets.
  */
-export async function saveSecureValue(key: string, value: string): Promise<void> {
+export async function saveSecureValue(
+  key: string,
+  value: string,
+): Promise<void> {
   await Keychain.setGenericPassword(key, value, {
     service: `${SERVICE_ID}.${key}`,
     accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,

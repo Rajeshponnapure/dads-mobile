@@ -43,7 +43,10 @@ function toSummary(inv: StoredPairingInvitation): PairingInvitationSummary {
   };
 }
 
-export async function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDeps): Promise<void> {
+export async function registerPairingRoutes(
+  app: FastifyInstance,
+  deps: PairingRouteDeps,
+): Promise<void> {
   const { store, audit, env, signaling, notifications, authenticate } = deps;
 
   app.post('/v1/pairing/invitations', { preHandler: authenticate as never }, async (req, reply) => {
@@ -55,16 +58,22 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
     const issuer = await store.getUser(uid);
     const device = await store.getDevice(uid, parsed.data.issuerDeviceId);
     if (!device || device.revokedAt !== null) {
-      return reply.code(403).send({ error: 'INVALID_DEVICE', message: 'Device not registered or revoked' });
+      return reply
+        .code(403)
+        .send({ error: 'INVALID_DEVICE', message: 'Device not registered or revoked' });
     }
 
     if (parsed.data.mode === 'DIRECT_INVITE' && parsed.data.targetUserId) {
       if (parsed.data.targetUserId === uid) {
-        return reply.code(400).send({ error: 'INVALID_TARGET', message: 'Cannot pair with yourself' });
+        return reply
+          .code(400)
+          .send({ error: 'INVALID_TARGET', message: 'Cannot pair with yourself' });
       }
       const existingRel = await store.findActiveRelationship(uid, parsed.data.targetUserId);
       if (existingRel) {
-        return reply.code(409).send({ error: 'ALREADY_PAIRED', message: 'You are already paired with this user' });
+        return reply
+          .code(409)
+          .send({ error: 'ALREADY_PAIRED', message: 'You are already paired with this user' });
       }
       const blocked = await store.isBlockedEitherWay(uid, parsed.data.targetUserId);
       if (blocked) {
@@ -89,7 +98,10 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
         if (notifications) {
           const targetDevs = await store.listUserDevices(parsed.data.targetUserId);
           const tokens = targetDevs
-            .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+            .filter(
+              (d) =>
+                d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0,
+            )
             .map((d) => d.pushToken as string);
           if (tokens.length > 0) {
             await notifications
@@ -148,7 +160,10 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
       if (notifications) {
         const targetDevs = await store.listUserDevices(invitation.targetUserId);
         const tokens = targetDevs
-          .filter((d) => d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0)
+          .filter(
+            (d) =>
+              d.revokedAt === null && typeof d.pushToken === 'string' && d.pushToken.length > 0,
+          )
           .map((d) => d.pushToken as string);
         if (tokens.length > 0) {
           await notifications
@@ -170,38 +185,56 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
     });
   });
 
-  app.get('/v1/pairing/invitations/incoming', { preHandler: authenticate as never }, async (req) => {
-    const pending = await store.listPendingInvitationsForUser(req.authUser!.uid);
-    const nowMs = Date.now();
-    const active = pending.filter((p) => new Date(p.expiresAt).getTime() > nowMs);
-    return { invitations: active.map(toSummary) };
-  });
+  app.get(
+    '/v1/pairing/invitations/incoming',
+    { preHandler: authenticate as never },
+    async (req) => {
+      const pending = await store.listPendingInvitationsForUser(req.authUser!.uid);
+      const nowMs = Date.now();
+      const active = pending.filter((p) => new Date(p.expiresAt).getTime() > nowMs);
+      return { invitations: active.map(toSummary) };
+    },
+  );
 
-  app.post('/v1/pairing/invitations/:id/cancel', { preHandler: authenticate as never }, async (req, reply) => {
-    const uid = req.authUser!.uid;
-    const { id } = req.params as { id: string };
-    const inv = await store.getPairingInvitation(id);
-    if (!inv || inv.issuerId !== uid || inv.status !== 'PENDING') {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Pending invitation not found' });
-    }
-    const cancelled = { ...inv, status: 'EXPIRED' as const, consumedAt: new Date().toISOString() };
-    await store.savePairingInvitation(cancelled);
-    if (inv.targetUserId) {
-      signaling.emitToUser(inv.targetUserId, 'pairing:cancelled', { invitationId: id });
-    }
-    return { cancelled: true, invitationId: id };
-  });
+  app.post(
+    '/v1/pairing/invitations/:id/cancel',
+    { preHandler: authenticate as never },
+    async (req, reply) => {
+      const uid = req.authUser!.uid;
+      const { id } = req.params as { id: string };
+      const inv = await store.getPairingInvitation(id);
+      if (!inv || inv.issuerId !== uid || inv.status !== 'PENDING') {
+        return reply
+          .code(404)
+          .send({ error: 'NOT_FOUND', message: 'Pending invitation not found' });
+      }
+      const cancelled = {
+        ...inv,
+        status: 'EXPIRED' as const,
+        consumedAt: new Date().toISOString(),
+      };
+      await store.savePairingInvitation(cancelled);
+      if (inv.targetUserId) {
+        signaling.emitToUser(inv.targetUserId, 'pairing:cancelled', { invitationId: id });
+      }
+      return { cancelled: true, invitationId: id };
+    },
+  );
 
   // SEC-PR-01 to SEC-PR-04: Redeem one-time code with expiry, single-use, attempt limit, anti-enumeration
   app.post('/v1/pairing/redeem-code', { preHandler: authenticate as never }, async (req, reply) => {
     const parsed = RedeemPairingCodeSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
+      return reply
+        .code(400)
+        .send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
     }
     const uid = req.authUser!.uid;
     const device = await store.getDevice(uid, parsed.data.deviceId);
     if (!device || device.revokedAt !== null) {
-      return reply.code(403).send({ error: 'INVALID_DEVICE', message: 'Device not registered or revoked' });
+      return reply
+        .code(403)
+        .send({ error: 'INVALID_DEVICE', message: 'Device not registered or revoked' });
     }
 
     const codeHash = hashPairingCode(parsed.data.code, env.PAIRING_HASH_SECRET);
@@ -209,23 +242,35 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
 
     // Uniform failure message to prevent code enumeration (SEC-PR-03)
     if (!inv || inv.status !== 'PENDING' || inv.issuerId === uid) {
-      return reply.code(400).send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
+      return reply
+        .code(400)
+        .send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
     }
 
     if (Date.now() > new Date(inv.expiresAt).getTime()) {
       await store.savePairingInvitation({ ...inv, status: 'EXPIRED' });
-      return reply.code(400).send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
+      return reply
+        .code(400)
+        .send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
     }
 
     if (inv.attempts >= inv.maxAttempts) {
       await store.savePairingInvitation({ ...inv, status: 'LOCKED' });
-      await audit.record({ actorId: uid, eventType: 'PAIRING_LOCKED', metadata: { invitationId: inv.invitationId } });
-      return reply.code(400).send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
+      await audit.record({
+        actorId: uid,
+        eventType: 'PAIRING_LOCKED',
+        metadata: { invitationId: inv.invitationId },
+      });
+      return reply
+        .code(400)
+        .send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
     }
 
     const blocked = await store.isBlockedEitherWay(uid, inv.issuerId);
     if (blocked) {
-      return reply.code(400).send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
+      return reply
+        .code(400)
+        .send({ error: 'PAIRING_FAILED', message: 'Invalid or expired pairing code' });
     }
 
     const now = new Date().toISOString();
@@ -257,58 +302,73 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
     });
 
     signaling.emitToUser(inv.issuerId, 'pairing:accepted', { relationship });
-    return { relationship, issuer: { userId: inv.issuerId, displayName: inv.issuerDisplayName, deviceName: inv.issuerDeviceName } };
-  });
-
-  app.post('/v1/pairing/invitations/:id/respond', { preHandler: authenticate as never }, async (req, reply) => {
-    const parsed = RespondPairingInvitationSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
-    }
-    const uid = req.authUser!.uid;
-    const { id } = req.params as { id: string };
-    const inv = await store.getPairingInvitation(id);
-
-    if (!inv || inv.targetUserId !== uid || inv.status !== 'PENDING') {
-      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Invitation not available' });
-    }
-
-    if (Date.now() > new Date(inv.expiresAt).getTime()) {
-      await store.savePairingInvitation({ ...inv, status: 'EXPIRED' });
-      return reply.code(410).send({ error: 'EXPIRED', message: 'Invitation has expired' });
-    }
-
-    const now = new Date().toISOString();
-    if (parsed.data.decision === 'REJECT') {
-      await store.savePairingInvitation({ ...inv, status: 'REJECTED', consumedAt: now });
-      await audit.record({ actorId: uid, eventType: 'PAIRING_REJECTED', metadata: { invitationId: inv.invitationId } });
-      return { status: 'REJECTED' };
-    }
-
-    await store.savePairingInvitation({ ...inv, status: 'ACCEPTED', consumedAt: now });
-    const existingRel = await store.findActiveRelationship(inv.issuerId, uid);
-    const relationship: TrustedRelationship = existingRel ?? {
-      relationshipId: `rel_${randomUUID()}`,
-      requesterId: inv.issuerId,
-      recipientId: uid,
-      status: 'ACTIVE',
-      createdAt: now,
-      revokedAt: null,
+    return {
+      relationship,
+      issuer: {
+        userId: inv.issuerId,
+        displayName: inv.issuerDisplayName,
+        deviceName: inv.issuerDeviceName,
+      },
     };
-    if (!existingRel) {
-      await store.saveRelationship(relationship);
-    }
-
-    await audit.record({
-      actorId: uid,
-      deviceId: parsed.data.deviceId,
-      eventType: 'PAIRING_ACCEPTED',
-      metadata: { invitationId: inv.invitationId, relationshipId: relationship.relationshipId },
-    });
-
-    signaling.emitToUser(inv.issuerId, 'pairing:accepted', { relationship });
-    return { status: 'ACCEPTED', relationship };
   });
+
+  app.post(
+    '/v1/pairing/invitations/:id/respond',
+    { preHandler: authenticate as never },
+    async (req, reply) => {
+      const parsed = RespondPairingInvitationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+      }
+      const uid = req.authUser!.uid;
+      const { id } = req.params as { id: string };
+      const inv = await store.getPairingInvitation(id);
+
+      if (!inv || inv.targetUserId !== uid || inv.status !== 'PENDING') {
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Invitation not available' });
+      }
+
+      if (Date.now() > new Date(inv.expiresAt).getTime()) {
+        await store.savePairingInvitation({ ...inv, status: 'EXPIRED' });
+        return reply.code(410).send({ error: 'EXPIRED', message: 'Invitation has expired' });
+      }
+
+      const now = new Date().toISOString();
+      if (parsed.data.decision === 'REJECT') {
+        await store.savePairingInvitation({ ...inv, status: 'REJECTED', consumedAt: now });
+        await audit.record({
+          actorId: uid,
+          eventType: 'PAIRING_REJECTED',
+          metadata: { invitationId: inv.invitationId },
+        });
+        return { status: 'REJECTED' };
+      }
+
+      await store.savePairingInvitation({ ...inv, status: 'ACCEPTED', consumedAt: now });
+      const existingRel = await store.findActiveRelationship(inv.issuerId, uid);
+      const relationship: TrustedRelationship = existingRel ?? {
+        relationshipId: `rel_${randomUUID()}`,
+        requesterId: inv.issuerId,
+        recipientId: uid,
+        status: 'ACTIVE',
+        createdAt: now,
+        revokedAt: null,
+      };
+      if (!existingRel) {
+        await store.saveRelationship(relationship);
+      }
+
+      await audit.record({
+        actorId: uid,
+        deviceId: parsed.data.deviceId,
+        eventType: 'PAIRING_ACCEPTED',
+        metadata: { invitationId: inv.invitationId, relationshipId: relationship.relationshipId },
+      });
+
+      signaling.emitToUser(inv.issuerId, 'pairing:accepted', { relationship });
+      return { status: 'ACCEPTED', relationship };
+    },
+  );
 
   app.get('/v1/relationships', { preHandler: authenticate as never }, async (req) => {
     const uid = req.authUser!.uid;
@@ -321,7 +381,11 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
           ...rel,
           online: signaling.isUserOnline(peerId),
           peer: peer
-            ? { userId: peer.userId, displayName: peer.displayName, publicHandle: peer.publicHandle }
+            ? {
+                userId: peer.userId,
+                displayName: peer.displayName,
+                publicHandle: peer.publicHandle,
+              }
             : { userId: peerId, displayName: 'Unknown', publicHandle: 'unknown' },
         };
       }),
@@ -345,8 +409,16 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
     const activeCalls = await store.listActiveCallsForUser(uid);
     for (const c of activeCalls) {
       if (c.callerId === peerId || c.calleeId === peerId) {
-        await store.saveCall({ ...c, state: 'ENDED', endedAt: now, terminationReason: 'RELATIONSHIP_REMOVED' });
-        signaling.emitToUser(peerId, 'call:ended', { callId: c.callId, reason: 'RELATIONSHIP_REMOVED' });
+        await store.saveCall({
+          ...c,
+          state: 'ENDED',
+          endedAt: now,
+          terminationReason: 'RELATIONSHIP_REMOVED',
+        });
+        signaling.emitToUser(peerId, 'call:ended', {
+          callId: c.callId,
+          reason: 'RELATIONSHIP_REMOVED',
+        });
       }
     }
     const activeSessions = await store.listActiveSessionsForUser(uid);
@@ -359,7 +431,10 @@ export async function registerPairingRoutes(app: FastifyInstance, deps: PairingR
           endedAt: now,
           terminationReason: 'RELATIONSHIP_REMOVED',
         });
-        signaling.emitToUser(peerId, 'session:stop', { sessionId: s.sessionId, reason: 'RELATIONSHIP_REMOVED' });
+        signaling.emitToUser(peerId, 'session:stop', {
+          sessionId: s.sessionId,
+          reason: 'RELATIONSHIP_REMOVED',
+        });
       }
     }
 
